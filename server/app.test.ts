@@ -140,9 +140,11 @@ test('two bids at the same moment: one wins, both teams agree', async () => {
 test('an edit that would leave a team unable to finish is refused', async () => {
   const admin = await sit('admin')
   const keepers = admin.event.players.filter((p) => p.role === 'WK' && p.status !== 'sold')
-  const answers: string[] = []
-  for (const k of keepers) answers.push(await admin.try({ type: 'removePlayer', id: k.id }))
-  assert.match(answers.at(-1)!, /could not finish/)
+  for (const k of keepers) admin.cmd({ type: 'removePlayer', id: k.id })
+  // Each edit may need the solver, which takes a while on a small server.
+  for (let i = 0; i < 100 && !admin.refused.length; i++) await wait(100)
+  await wait(500)
+  assert.match(admin.refused.at(-1)!, /could not finish/)
   assert.ok(admin.event.players.some((p) => p.role === 'WK' && p.status !== 'sold'))
   assert.equal(await admin.try({ type: 'savePlayer', player: { id: '', name: 'New Player', role: 'WK', tier: 'D', points: 40, status: 'sold', soldTo: 'FAL' } }), '')
   assert.equal(admin.event.players.find((p) => p.name === 'New Player')!.status, 'pool')
