@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for a new Bid & Build version
+
+[Timer]
+OnBootSec=30
+OnUnitInactiveSec=60
+
+[Install]
+WantedBy=timers.target

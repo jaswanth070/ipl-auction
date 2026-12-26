@@ -1,0 +1,9 @@
+[Unit]
+Description=Install the newest Bid & Build version
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=bidbuild-deploy
+EnvironmentFile=/etc/bidbuild-deploy.env
+ExecStart=/usr/local/bin/bidbuild-deploy

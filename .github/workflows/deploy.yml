@@ -1,0 +1,73 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      # Only what the server needs to run. ws and highs have no dependencies of their own.
+      - name: Pack
+        run: |
+          mkdir -p out/src out/node_modules
+          cp -r dist server deploy package.json out/
+          cp -r src/engine out/src/
+          cp -r node_modules/ws node_modules/highs out/node_modules/
+          rm -f out/server/*.test.ts out/src/engine/*.test.ts
+      - name: Check that the packed version starts
+        run: |
+          cd out
+          HOST=127.0.0.1 PORT=8799 DATA_DIR="$RUNNER_TEMP/data" node --disable-warning=ExperimentalWarning server/index.ts > /dev/null &
+          curl -fsS --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8799/api/health
+          curl -fsS http://127.0.0.1:8799/ | grep -q '<div id="root"'
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: app
+          path: out
+          retention-days: 7
+
+  # The server watches the deploy branch and installs whatever is there.
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+          path: out
+      - name: Publish to the deploy branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b deploy
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -f
+          git commit -q -m "Build of ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy
