@@ -12,8 +12,8 @@ export const DEFAULT_RULES: Rules = {
 }
 export const TEAM_COLORS = ['#2A6FDB', '#E0661A', '#0B9C8C', '#B98A00', '#D1478F', '#2F8F3A', '#6A4BC4', '#C93430']
 const TEAM_SEED: [string, string][] = [
-  ['FAL', 'Falcon'], ['HAR', 'Harbour'], ['SUM', 'Summit'], ['IRN', 'Ironwood'],
-  ['MON', 'Monsoon'], ['VAN', 'Vanguard'], ['MER', 'Meridian'], ['COB', 'Cobalt'],
+  ['MUM', 'Mumbai Mariners'], ['HYD', 'Hyderabad Falcons'], ['LKO', 'Lucknow Lancers'], ['CHE', 'Chennai Cheetahs'],
+  ['JAI', 'Jaipur Jaguars'], ['BLR', 'Bengaluru Blasters'], ['KOL', 'Kolkata Tigers'], ['DEL', 'Delhi Defenders'],
 ]
 const FIRST = 'Aarit Bram Cato Darian Eshan Farid Gideon Hallam Ishir Joren Kiaan Lucan Mihir Nevan Osric Parth Quill Reyan Soren Tavish Umair Viraj Wystan Xander Yuvan Zubin Alder Bodhi Corin Dhruvan'.split(' ')
 const LAST = 'Vardhane Kelsing Thackley Marovar Ollander Pellworth Raskaran Sunderby Tamhane Underhill Velloor Wrenfield Yarrowby Zaveri Ashcombe Belgrani Corvane Devrukh Elmsworth Fenwari Gorsevale Haldwani Inverlock Jadhwar Kesterby Lohagar Merrivale'.split(' ')

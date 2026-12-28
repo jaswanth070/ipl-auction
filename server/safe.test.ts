@@ -29,12 +29,12 @@ test('a cheap player another team needs to stay within its purse is protected', 
   ev.teams = ev.teams.slice(0, 2)
   ev.rules = { ...ev.rules, squad: 2, roleMin: { BAT: 0, WK: 0, AR: 0, FST: 0, SPN: 0 } }
   const p = (id: string, tier: 'A' | 'D', status: 'pool' | 'sold' = 'pool', soldTo?: string, price?: number) => ({ id, name: id, role: 'BAT' as const, tier, points: 40, status, soldTo, price })
-  // Harbour has 1 Cr left, so the only D player has to stay available to it.
-  ev.players = [p('d', 'D'), p('a1', 'A'), p('a2', 'A'), p('s1', 'A', 'sold', 'FAL', 10), p('s2', 'A', 'sold', 'HAR', 99)]
-  assert.equal(limitFor(ev, 'FAL', playerOf(ev, 'd')).block, null, 'the light check misses this')
-  assert.equal(limitFor(ev, 'FAL', playerOf(ev, 'd'), fullReserve).block, 'Needed by others')
-  assert.equal(limitFor(ev, 'HAR', playerOf(ev, 'd'), fullReserve).max, 1)
-  assert.equal(limitFor(ev, 'FAL', playerOf(ev, 'a1'), fullReserve).max, 90)
+  // Hyderabad has 1 Cr left, so the only D player has to stay available to it.
+  ev.players = [p('d', 'D'), p('a1', 'A'), p('a2', 'A'), p('s1', 'A', 'sold', 'MUM', 10), p('s2', 'A', 'sold', 'HYD', 99)]
+  assert.equal(limitFor(ev, 'MUM', playerOf(ev, 'd')).block, null, 'the light check misses this')
+  assert.equal(limitFor(ev, 'MUM', playerOf(ev, 'd'), fullReserve).block, 'Needed by others')
+  assert.equal(limitFor(ev, 'HYD', playerOf(ev, 'd'), fullReserve).max, 1)
+  assert.equal(limitFor(ev, 'MUM', playerOf(ev, 'a1'), fullReserve).max, 90)
 })
 
 test('auctions with a scarce pool always finish with legal squads; shortcut matches the solver', () => {

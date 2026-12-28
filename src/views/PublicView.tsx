@@ -17,7 +17,7 @@ export function PublicView() {
           <li key={s.team} style={tint(t.color)}><b>{i + 1}</b><span className="chip">{t.code}</span><span className="name">{t.name}</span><i className="bar"><i style={{ width: (s.total / top) * 100 + '%' }} /></i><strong>{s.total.toFixed(1)}</strong></li>
         ) })}</ol>
       ) : <Board ev={ev} big />}
-      <ul className="recent" aria-label="Recent sales">{sold.map((p) => <li key={p.id} style={tint(teamOf(ev, p.soldTo!).color)}><b className="chip">{p.soldTo}</b><span>{p.name}</span><TierMark tier={p.tier} /><strong>{cr(p.price!)}</strong></li>)}</ul>
+      <ul className="recent" aria-label="Recent sales">{sold.map((p) => <li key={p.id} style={tint(teamOf(ev, p.soldTo!).color)}><b className="chip">{teamOf(ev, p.soldTo!).code}</b><span>{p.name}</span><TierMark tier={p.tier} /><strong>{cr(p.price!)}</strong></li>)}</ul>
       <ul className="purses">{ev.teams.map((t) => { const s = statsOf(ev, t.id); return (
         <li key={t.id} style={tint(t.color)} data-lead={lead === t.id}><header><b>{t.name}</b></header><strong>{cr(s.purse)}</strong><i className="mini"><i style={{ width: (s.purse / ev.rules.purse) * 100 + '%' }} /></i><span>{s.squad.length}/{ev.rules.squad} players</span></li>
       ) })}</ul>

@@ -68,9 +68,9 @@ test('first admin needs the setup code, once', async () => {
 test('invite links work once and accounts cannot be guessed at', async () => {
   const used = await invite('caller', { name: 'Caller', email: 'caller@example.com', role: 'Auctioneer' })
   assert.equal((await call('POST', '/join', { token: used, password: 'another-password' })).status, 404)
-  await invite('fal', { name: 'Fal', email: 'fal@example.com', role: 'Team', team: 'FAL', canBid: true })
-  await invite('har', { name: 'Har', email: 'har@example.com', role: 'Team', team: 'HAR', canBid: true })
-  await invite('cfo', { name: 'Cfo', email: 'cfo@example.com', role: 'Team', team: 'FAL', canBid: false })
+  await invite('fal', { name: 'Fal', email: 'fal@example.com', role: 'Team', team: 'MUM', canBid: true })
+  await invite('har', { name: 'Har', email: 'har@example.com', role: 'Team', team: 'HYD', canBid: true })
+  await invite('cfo', { name: 'Cfo', email: 'cfo@example.com', role: 'Team', team: 'MUM', canBid: false })
   assert.equal((await call('POST', '/users', { name: 'X', email: 'FAL@example.com', role: 'Admin' }, people.admin.cookie)).status, 409)
   const codes: number[] = []
   for (let i = 0; i < 10; i++) codes.push((await call('POST', '/login', { email: 'fal@example.com', password: 'nope' })).status)
@@ -80,7 +80,7 @@ test('only admins reach accounts, and other sites are refused', async () => {
   for (const who of ['caller', 'fal']) assert.equal((await call('POST', '/users', { name: 'X', email: 'x@example.com', role: 'Admin' }, people[who].cookie)).status, 403)
   assert.equal((await call('POST', '/users', {})).status, 401)
   assert.equal((await call('POST', '/logout', {}, people.admin.cookie, 'http://evil.example')).status, 403)
-  assert.equal((await call('PUT', '/users/' + people.admin.id, { name: 'A', email: 'admin@example.com', role: 'Team', team: 'FAL' }, people.admin.cookie)).status, 409)
+  assert.equal((await call('PUT', '/users/' + people.admin.id, { name: 'A', email: 'admin@example.com', role: 'Team', team: 'MUM' }, people.admin.cookie)).status, 409)
   assert.equal((await call('DELETE', '/users/' + people.admin.id, {}, people.admin.cookie)).status, 409)
   const evil = new Seat(people.admin.cookie, 'http://evil.example'); await wait(100)
   assert.equal(evil.event.id, undefined)
@@ -96,10 +96,10 @@ test('each role can do its own job and nothing more', async () => {
   assert.equal(admin.event.status, 'paused')
   assert.equal(await quiet(admin), '')
   const no = 'Not allowed for your role'
-  for (const c of [{ type: 'pause' }, { type: 'bid', team: 'FAL', amount: 5 }, { type: 'set', patch: { fast: true } }]) assert.equal(await anyone.try(c), 'Sign in to do that')
-  for (const c of [{ type: 'hammer', seen: 'x' }, { type: 'resume' }, { type: 'bid', team: 'HAR', amount: 5 }, { type: 'timeout', team: 'HAR' }, { type: 'team', id: 'FAL', patch: { owner: 'x' } }, { type: 'shortlist', team: 'HAR', player: 'p1' }]) assert.equal(await fal.try(c), no)
-  for (const c of [{ type: 'rules', patch: { purse: 500 } }, { type: 'set', patch: { simulate: true } }, { type: 'removePlayer', id: 'p1' }, { type: 'team', id: 'FAL', patch: { pitch: [5, 5, 5, 5] } }, { type: 'newEvent', name: 'x', date: '2026-01-01', skin: 'cricket', simulate: false }]) assert.equal(await caller.try(c), no)
-  assert.equal(await cfo.try({ type: 'bid', team: 'FAL', amount: 5 }), 'Only the bidder can do that')
+  for (const c of [{ type: 'pause' }, { type: 'bid', team: 'MUM', amount: 5 }, { type: 'set', patch: { fast: true } }]) assert.equal(await anyone.try(c), 'Sign in to do that')
+  for (const c of [{ type: 'hammer', seen: 'x' }, { type: 'resume' }, { type: 'bid', team: 'HYD', amount: 5 }, { type: 'timeout', team: 'HYD' }, { type: 'team', id: 'MUM', patch: { owner: 'x' } }, { type: 'shortlist', team: 'HYD', player: 'p1' }]) assert.equal(await fal.try(c), no)
+  for (const c of [{ type: 'rules', patch: { purse: 500 } }, { type: 'set', patch: { simulate: true } }, { type: 'removePlayer', id: 'p1' }, { type: 'team', id: 'MUM', patch: { pitch: [5, 5, 5, 5] } }, { type: 'newEvent', name: 'x', date: '2026-01-01', skin: 'cricket', simulate: false }]) assert.equal(await caller.try(c), no)
+  assert.equal(await cfo.try({ type: 'bid', team: 'MUM', amount: 5 }), 'Only the bidder can do that')
   for (const c of [{ type: 'tick' }, { type: 'online', teams: [] }, { type: 'createEvent', event: {} }, null, [], { type: '__proto__' }, { type: 'set', patch: { status: 'complete' } }, { type: 'rules', patch: { constructor: 1 } }]) assert.equal(await admin.try(c), 'Bad request')
   assert.equal(await admin.try({ type: 'rules', patch: { purse: 500 } }), 'Locked once the auction starts')
   assert.equal(await admin.try({ type: 'rules', patch: { resetSecs: 30, openSecs: 30 } }), '')
@@ -109,8 +109,8 @@ test('each role can do its own job and nothing more', async () => {
 test('teams and the public cannot see private information', async () => {
   const [admin, fal, har, anyone] = [await sit('admin'), await sit('fal'), await sit('har'), await sit()]
   const pick = fal.event.queue[3]
-  await fal.try({ type: 'shortlist', team: 'FAL', player: pick })
-  const list = (s: Seat) => s.event.teams.find((t) => t.id === 'FAL')!.shortlist
+  await fal.try({ type: 'shortlist', team: 'MUM', player: pick })
+  const list = (s: Seat) => s.event.teams.find((t) => t.id === 'MUM')!.shortlist
   assert.deepEqual([list(fal), list(har), list(anyone), list(admin)], [[pick], [], [], [pick]])
   assert.equal(anyone.event.log.length, 0)
   assert.ok(admin.meta.users.length >= 5 && !JSON.stringify(admin.meta).includes('"password"'))
@@ -121,16 +121,16 @@ test('two bids at the same moment: one wins, both teams agree', async () => {
   if (caller.event.lot!.phase === 'sold' || caller.event.lot!.phase === 'unsold') await caller.try({ type: 'next' })
   const amount = nextBid(fal.event)
   fal.bytes = []
-  fal.cmd({ type: 'bid', team: 'FAL', amount }); har.cmd({ type: 'bid', team: 'HAR', amount })
+  fal.cmd({ type: 'bid', team: 'MUM', amount }); har.cmd({ type: 'bid', team: 'HYD', amount })
   await wait(120)
   const bids = admin.event.lot!.bids
   assert.equal(bids.filter((b) => b.amount === amount).length, 1)
   assert.equal(fal.refused.length + har.refused.length, 1)
   assert.deepEqual(fal.event.lot, har.event.lot)
   assert.ok(Math.max(...fal.bytes) < 4000, `bid update was ${Math.max(...fal.bytes)} bytes`)
-  assert.notEqual(await fal.try({ type: 'bid', team: 'FAL', amount: nextBid(fal.event) + 0.07 }), '')
+  assert.notEqual(await fal.try({ type: 'bid', team: 'MUM', amount: nextBid(fal.event) + 0.07 }), '')
   // A late click on an old screen must not sell to the wrong team.
-  const seen = lotKey(caller.event), leader = bids.at(-1)!.team, rival = leader === 'FAL' ? har : fal
+  const seen = lotKey(caller.event), leader = bids.at(-1)!.team, rival = leader === 'MUM' ? har : fal
   assert.equal(await rival.try({ type: 'bid', team: rival.me!.team, amount: nextBid(rival.event) }), '')
   assert.match(await caller.try({ type: 'hammer', seen }), /just changed/)
   assert.equal(await caller.try({ type: 'hammer', seen: lotKey(caller.event) }), '')
@@ -146,12 +146,12 @@ test('an edit that would leave a team unable to finish is refused', async () => 
   await wait(500)
   assert.match(admin.refused.at(-1)!, /could not finish/)
   assert.ok(admin.event.players.some((p) => p.role === 'WK' && p.status !== 'sold'))
-  assert.equal(await admin.try({ type: 'savePlayer', player: { id: '', name: 'New Player', role: 'WK', tier: 'D', points: 40, status: 'sold', soldTo: 'FAL' } }), '')
+  assert.equal(await admin.try({ type: 'savePlayer', player: { id: '', name: 'New Player', role: 'WK', tier: 'D', points: 40, status: 'sold', soldTo: 'MUM' } }), '')
   assert.equal(admin.event.players.find((p) => p.name === 'New Player')!.status, 'pool')
 })
 test('suspending someone ends their session at once', async () => {
   const har = await sit('har')
-  const put = await call('PUT', '/users/' + people.har.id, { name: 'Har', email: 'har@example.com', role: 'Team', team: 'HAR', canBid: true, active: false }, people.admin.cookie)
+  const put = await call('PUT', '/users/' + people.har.id, { name: 'Har', email: 'har@example.com', role: 'Team', team: 'HYD', canBid: true, active: false }, people.admin.cookie)
   assert.equal(put.status, 200); await wait(80)
   assert.equal(har.code, 4401)
   assert.equal((await call('GET', '/me', undefined, people.har.cookie)).body.user, null)
