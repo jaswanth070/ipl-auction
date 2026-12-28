@@ -157,6 +157,25 @@ test('suspending someone ends their session at once', async () => {
   assert.equal((await call('GET', '/me', undefined, people.har.cookie)).body.user, null)
   assert.equal((await call('POST', '/login', { email: 'har@example.com', password: 'har-test-password' })).status, 401)
 })
+test('practice runs on a copy and leaves the real event as it was', async () => {
+  const admin = await sit('admin'), caller = await sit('caller'), real = admin.event
+  assert.equal(await caller.try({ type: 'startPractice' }), 'Not allowed for your role')
+  assert.match(await admin.try({ type: 'endPractice' }), /No practice/)
+  if (real.status === 'live') { assert.match(await admin.try({ type: 'startPractice' }), /running/); await admin.try({ type: 'pause' }) }
+  const kept = JSON.stringify(app.event())
+  assert.equal(await admin.try({ type: 'startPractice' }), '')
+  const first = admin.event.id
+  assert.equal(admin.event.practice, real.id); assert.equal(caller.event.id, first)
+  assert.ok(admin.event.players.every((p) => p.status === 'pool' && p.soldTo === undefined))
+  await admin.try({ type: 'start' }); await admin.try({ type: 'bid', team: 'MUM', amount: nextBid(admin.event) })
+  assert.equal(admin.event.lot!.bids.length, 1)
+  await admin.try({ type: 'startPractice' })
+  assert.notEqual(admin.event.id, first); assert.equal(admin.event.practice, real.id); assert.equal(admin.event.status, 'setup')
+  await admin.try({ type: 'endPractice' })
+  assert.equal(JSON.stringify(app.event()), kept)
+  assert.ok(!admin.meta.events.some((e: { id: string; name: string }) => e.name === 'Practice'))
+  assert.ok(!Object.values(app.store.loadEvents()!.events).some((e) => e.practice))
+})
 test('a restart keeps everything and waits for the operator', async () => {
   const before = app.event(), sold = before.players.filter((p) => p.status === 'sold').length
   await app.close(); await boot()

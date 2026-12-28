@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
-import { CalendarDays, Copy, Download, ExternalLink, Gauge, Gavel, Link2, Lock, Mic, MonitorPlay, Pencil, Plus, Shield, SlidersHorizontal, Trash2, Trophy, UserRound, Users } from 'lucide-react'
+import { CalendarDays, Copy, Download, ExternalLink, Gauge, Gavel, LayoutGrid, Link2, Lock, Mic, MonitorPlay, Pencil, Plus, Shield, SlidersHorizontal, Trash2, Trophy, UserRound, Users } from 'lucide-react'
 import { ROLES, TIERS, type AuctionEvent, type Player, type Role, type Rules, type Tier, type User } from '../engine/types.ts'
 import { ROLE_NAMES, ROLE_ONE, TIER_POINTS, alertsFor, cr, fairPrice, pace, scoreboard, statsOf, teamOf, toCome } from '../engine/rules.ts'
 import { TEAM_COLORS } from '../engine/seed.ts'
@@ -19,7 +19,7 @@ export function Admin() {
     <div className="screen">
       <TopBar ev={ev} role="Admin" guide="admin" />
       <div className="admin">
-        <nav>{NAV.map(([to, label, Icon]) => <NavLink key={to} to={'/admin/' + to} title={label}><Icon size={18} /><span>{label}</span></NavLink>)}<hr /><a href="/auctioneer" target="_blank" title="Auctioneer"><Gavel size={18} /><span>Auctioneer</span></a><a href="/live" target="_blank" title="Public view"><MonitorPlay size={18} /><span>Public view</span></a></nav>
+        <nav>{NAV.map(([to, label, Icon]) => <NavLink key={to} to={'/admin/' + to} title={label}><Icon size={18} /><span>{label}</span></NavLink>)}<hr /><a href="/auctioneer" target="_blank" title="Auctioneer"><Gavel size={18} /><span>Auctioneer</span></a><a href="/live" target="_blank" title="Public view"><MonitorPlay size={18} /><span>Public view</span></a><a href="/practice" target="_blank" title="Practice"><LayoutGrid size={18} /><span>Practice</span></a></nav>
         <main>
           <Routes>
             <Route index element={<Navigate to="live" replace />} />

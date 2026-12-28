@@ -217,4 +217,4 @@ export function alertsFor(ev: AuctionEvent, now: number): Alert[] {
   if (p.over > 2) out.push({ level: 'warn', text: `Running ${Math.round(p.over)} min over plan` })
   return out
 }
-export const isOnline = (ev: AuctionEvent, teamId: string) => ev.simulate || ev.online.includes(teamId)
+export const isOnline = (ev: AuctionEvent, teamId: string) => ev.simulate || !!ev.practice || ev.online.includes(teamId)

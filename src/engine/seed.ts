@@ -53,6 +53,14 @@ export function makeEvent(id: string, name: string, date: string, skin: AuctionE
     queue: [], lot: null, fast: false, autoNext: true, simulate, screen: 'auction', heldMs: 0, playedMs: 0, lotsPlayed: 0, log: [], seq: 0, online: [],
   }
 }
+/** A fresh copy to try things on: same teams, players and rules, with nothing sold. */
+export function practiceOf(ev: AuctionEvent, id: string): AuctionEvent {
+  return {
+    ...makeEvent(id, 'Practice', ev.date, ev.skin), practice: ev.id, rules: structuredClone(ev.rules),
+    teams: ev.teams.map((t) => ({ ...t, timeoutsUsed: 0, nominations: [], shortlist: [], pitch: null })),
+    players: ev.players.map(({ id, name, role, tier, points }) => ({ id, name, role, tier, points, status: 'pool' })),
+  }
+}
 /** Play `lots` lots on a simulated clock that ends at `now`. */
 export function fastForward(ev: AuctionEvent, lots: number, now: number, seed = 11, reserve: Reserve = quickReserve): AuctionEvent {
   const rand = rng(seed)

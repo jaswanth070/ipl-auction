@@ -70,7 +70,7 @@ export const GUIDES: Record<GuideRole, Step[]> = {
     { section: 'Your squad', title: 'How marks work', tab: 2, target: '.leaderboard thead', wide: true, text: () => scoring },
   ],
   admin: [
-    { section: 'Live', path: '/admin/live', title: 'Pages', target: '.admin > nav', text: () => ['Live is for running the auction. The rest set up the event, manage people and show results.', 'Auctioneer and Public view open in a new tab. Put Public view on the projector.'] },
+    { section: 'Live', path: '/admin/live', title: 'Pages', target: '.admin > nav', text: () => ['Live is for running the auction. The rest set up the event, manage people and show results.', 'Auctioneer, Public view and Practice open in a new tab. Put Public view on the projector.', 'Practice shows all the team screens together on a copy of your event, so you can try everything without changing the real one.'] },
     { section: 'Live', path: '/admin/live', title: 'Headline numbers', target: '.kpis', text: () => ['Players sold, unsold and still to come, and the total spent by all teams.', 'Prices against fair shows whether the room is overpaying (plus) or finding bargains (minus). Projected finish turns red when the auction is running over plan.'] },
     { section: 'Live', path: '/admin/live', title: 'Scoreboard', target: '.overview .board', text: () => ['The same scoreboard everyone sees: the player on sale, the current bid and leader, and the countdown.'] },
     ...controls('Live', false, '/admin/live'),

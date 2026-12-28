@@ -43,6 +43,8 @@ export interface AuctionEvent {
   heldMs: number; timeoutTeam?: string; timeoutEnds?: number
   playedMs: number; lotsPlayed: number
   log: LogItem[]; seq: number
+  /** Set on a practice copy: the event it was copied from. */
+  practice?: string
   /** Teams whose bidder is connected right now. */
   online: string[]
 }

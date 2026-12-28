@@ -104,6 +104,7 @@ export class Store {
     this.sql.exec('BEGIN')
     try {
       for (const ev of Object.values(next.events)) if (prev?.events[ev.id] !== ev) this.sql.prepare('INSERT INTO events VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body').run(ev.id, JSON.stringify(ev))
+      for (const id in prev?.events) if (!next.events[id]) this.sql.prepare('DELETE FROM events WHERE id = ?').run(id)
       if (prev?.activeId !== next.activeId) this.sql.prepare("INSERT OR REPLACE INTO meta VALUES ('active', ?)").run(next.activeId)
       this.sql.exec('COMMIT')
     } catch (e) { this.sql.exec('ROLLBACK'); throw e }

@@ -7,6 +7,7 @@ import { Join, SignIn } from './views/SignIn.tsx'
 import { Auctioneer } from './views/Auctioneer.tsx'
 import { TeamPortal } from './views/TeamPortal.tsx'
 import { PublicView } from './views/PublicView.tsx'
+import { Practice } from './views/Practice.tsx'
 import { Admin } from './views/Admin.tsx'
 
 const homeOf = (u: User) => (u.role === 'Admin' ? '/admin' : u.role === 'Auctioneer' ? '/auctioneer' : '/team/' + u.team)
@@ -41,12 +42,14 @@ export function App() {
           <Route path="/join" element={<Join />} />
           <Route path="/live" element={event ? <PublicView /> : <Waiting />} />
           <Route path="/admin/*" element={<Only roles={['Admin']}><Admin /></Only>} />
+          <Route path="/practice" element={<Only roles={['Admin']}><Practice /></Only>} />
           <Route path="/auctioneer" element={<Only roles={['Admin', 'Auctioneer']}><Auctioneer /></Only>} />
           <Route path="/team/:id" element={<Only roles={['Admin', 'Team']}><TeamPortal /></Only>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       )}
       <Notices />
+      <footer className="credit"><span>Designed and developed by <b>Jaswanth Madiya</b></span></footer>
     </>
   )
 }

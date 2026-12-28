@@ -3,7 +3,7 @@ import { TIER_POINTS } from '../src/engine/rules.ts'
 import { TEAM_COLORS } from '../src/engine/seed.ts'
 import type { Command } from '../src/engine/reducer.ts'
 
-export type Request = Exclude<Command, { type: 'tick' | 'online' | 'createEvent' }> | { type: 'newEvent'; name: string; date: string; skin: AuctionEvent['skin']; simulate: boolean }
+export type Request = Exclude<Command, { type: 'tick' | 'online' | 'createEvent' }> | { type: 'newEvent'; name: string; date: string; skin: AuctionEvent['skin']; simulate: boolean } | { type: 'startPractice' } | { type: 'endPractice' }
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why) }
 
@@ -59,7 +59,7 @@ export function parse(input: unknown, ev: AuctionEvent): Request {
   const team = () => (ev.teams.some((t) => t.id === c.team) ? (c.team as string) : refuse('Unknown team'))
   const player = (v: unknown) => (ev.players.some((p) => p.id === v) ? (v as string) : refuse('Unknown player'))
   switch (c.type) {
-    case 'start': case 'next': case 'pause': case 'resume': case 'accelerate': case 'endTimeout': return { type: c.type }
+    case 'start': case 'next': case 'pause': case 'resume': case 'accelerate': case 'endTimeout': case 'startPractice': case 'endPractice': return { type: c.type }
     case 'hammer': case 'undo': return { type: c.type, seen: text(c.seen, 120) }
     case 'bid': return typeof c.amount === 'number' && c.amount > 0 && c.amount <= 999 ? { type: 'bid', team: team(), amount: c.amount } : refuse('Bad request')
     case 'timeout': return { type: 'timeout', team: team() }

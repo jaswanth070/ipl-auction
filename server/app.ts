@@ -7,7 +7,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import type { AuctionEvent, Db, EventSummary, User } from '../src/engine/types.ts'
 import { bidBlock, cr, nextBid, playerOf, type Reserve } from '../src/engine/rules.ts'
 import { LIVE_RULES, biddingOpen, botBid, botNominate, limitsFor, reduce, reduceEvent } from '../src/engine/reducer.ts'
-import { fastForward, makeEvent } from '../src/engine/seed.ts'
+import { fastForward, makeEvent, practiceOf } from '../src/engine/seed.ts'
 import { Refused, authorise, parse, text, viewer, type Request } from './access.ts'
 import { canAllFinish, fullReserve } from './safe.ts'
 import { Store, type UserInput } from './store.ts'
@@ -119,6 +119,17 @@ export function createApp(options: Options) {
       case 'openEvent': {
         if (!db.events[c.id]) throw new Refused('Unknown event')
         commit(reduce(reduce(db, { type: 'pause' }, now, reserve), c, now, reserve))
+        return syncOnline()
+      }
+      case 'startPractice': case 'endPractice': {
+        const home = db.events[ev.practice ?? ev.id]
+        if (!home) throw new Refused('Open your event first')
+        if (c.type === 'endPractice' && !ev.practice) throw new Refused('No practice is open')
+        if (!ev.practice && !['setup', 'paused', 'complete'].includes(ev.status)) throw new Refused('Your auction is running. Pause it first')
+        // Only practice copies are ever deleted here.
+        const events = Object.fromEntries(Object.entries(db.events).filter(([, e]) => !e.practice))
+        const copy = c.type === 'startPractice' ? practiceOf(home, randomUUID()) : home
+        commit({ activeId: copy.id, events: { ...events, [copy.id]: copy } })
         return syncOnline()
       }
       case 'start':
@@ -315,8 +326,8 @@ export function createApp(options: Options) {
   }
 
   const http = createServer(async (req, res) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('Referrer-Policy', 'no-referrer')
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
     try {
       const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)
       if (!path.startsWith('/api/')) return req.method === 'GET' || req.method === 'HEAD' ? file(res, path) : void res.writeHead(405).end()
