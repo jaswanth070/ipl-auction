@@ -1,11 +1,50 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, CircleSlash2, LogOut, OctagonAlert, TriangleAlert, Info } from 'lucide-react'
+import { Check, CircleSlash2, LogOut, OctagonAlert, TriangleAlert, Info, WifiLow } from 'lucide-react'
 import { ROLES, type AuctionEvent, type Player, type Role } from '../engine/types.ts'
 import { ROLE_SHORT, cr, teamOf, type Alert, type TeamStats } from '../engine/rules.ts'
 import { Guide } from './Guide.tsx'
 import type { GuideRole } from './guides.ts'
-import { signOut, useNow, useSession } from '../live.ts'
+import { signOut, useNow, useSession, useSlow } from '../live.ts'
+
+/** Actions that cannot be taken back need a second press. A double-click does not count as one. */
+export function useConfirm() {
+  const [armed, setArmed] = useState(''), at = useRef(0)
+  useEffect(() => { if (!armed) return; const t = setTimeout(() => setArmed(''), 3500); return () => clearTimeout(t) }, [armed])
+  const press = (key: string, run: () => void) => {
+    if (armed !== key) { at.current = Date.now(); setArmed(key) } else if (Date.now() - at.current > 400) { setArmed(''); run() }
+  }
+  return { armed, press, cancel: () => setArmed('') }
+}
+/** Single-key shortcuts. They keep working after a mouse click, and stay out of the way of typing and the guide. */
+export function useKeys(on: boolean, press: (key: string) => void) {
+  const latest = useRef(press)
+  useEffect(() => { latest.current = press })
+  useEffect(() => {
+    if (!on) return
+    const down = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || el.closest('input:not([type=checkbox]),select,textarea')) return
+      if (e.key === ' ') { if (el.closest('button,a,input')) return; e.preventDefault() }
+      latest.current(e.key.toLowerCase())
+    }
+    const click = () => { const a = document.activeElement; if (a instanceof HTMLElement && a.matches('button,a,input[type=checkbox]') && !a.matches(':focus-visible')) a.blur() }
+    addEventListener('keydown', down); addEventListener('click', click)
+    return () => { removeEventListener('keydown', down); removeEventListener('click', click) }
+  }, [on])
+}
+/** Stop a phone or laptop from dimming during the auction, where the browser allows it. */
+export function useAwake() {
+  useEffect(() => {
+    let lock: WakeLockSentinel | undefined, gone = false
+    const ask = async () => {
+      if (document.visibilityState !== 'visible') return
+      try { const next = await navigator.wakeLock?.request('screen'); if (gone) void next?.release(); else lock = next } catch { /* low battery or not allowed */ }
+    }
+    void ask(); document.addEventListener('visibilitychange', ask)
+    return () => { gone = true; document.removeEventListener('visibilitychange', ask); void lock?.release() }
+  }, [])
+}
 
 export const tint = (color: string) => ({ '--team': color }) as CSSProperties
 
@@ -69,13 +108,14 @@ export const Blocked = ({ why }: { why: string }) => <span className="blocked"><
 
 const STATUS = { setup: 'Not started', live: 'Live', paused: 'Paused', timeout: 'Time-out', nominating: 'Nominations', complete: 'Complete' } as const
 export function TopBar({ ev, role, guide }: { ev: AuctionEvent; role: ReactNode; guide: GuideRole }) {
-  const now = useNow(1000), { user } = useSession()
+  const now = useNow(1000), { user } = useSession(), slow = useSlow()
   return (
     <header className="topbar">
       <Link to="/" className="mark">Bid<i>&amp;</i>Build</Link>
       <span className="evname">{ev.name}</span>
       <span className="status" data-status={ev.status}>{STATUS[ev.status]}</span>
       <div className="grow" />
+      {slow && <span className="slow" role="status"><WifiLow size={16} />Slow connection</span>}
       <Guide ev={ev} role={guide} />
       <span className="role">{role}</span>
       <time>{new Date(now).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}</time>

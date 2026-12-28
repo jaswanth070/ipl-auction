@@ -1,5 +1,5 @@
 import type { AuctionEvent } from '../engine/types.ts'
-import { ROLE_ONE, cr, fairPrice, playerOf, setName, teamOf } from '../engine/rules.ts'
+import { ROLE_ONE, cr, fairPrice, lotClock, playerOf, setName, teamOf } from '../engine/rules.ts'
 import { useNow } from '../live.ts'
 import { RoleIcon, tint } from './common.tsx'
 
@@ -11,8 +11,7 @@ export function Board({ ev, big }: { ev: AuctionEvent; big?: boolean }) {
   if (!lot) return <div className={'board idle' + (big ? ' big' : '')}><strong>{IDLE[ev.status]}</strong></div>
   const p = playerOf(ev, lot.playerId), top = lot.bids[lot.bids.length - 1], team = top && teamOf(ev, top.team)
   const bidding = lot.phase === 'open' || lot.phase === 'bidding'
-  const left = ev.status === 'live' ? Math.max(0, lot.deadline - now) : ev.heldMs
-  const share = Math.min(1, left / lot.window)
+  const { left, share } = lotClock(ev, now)
   const call = ev.status === 'timeout' ? 'Time-out' : ev.status === 'paused' ? 'Paused' : lot.phase === 'sold' ? 'Sold' : lot.phase === 'unsold' ? 'Unsold'
     : lot.phase === 'open' ? 'Open' : share < 0.3 ? 'Going twice' : share < 0.6 ? 'Going once' : 'Bidding'
   const secs = ev.status === 'timeout' ? Math.max(0, Math.ceil((ev.timeoutEnds! - now) / 1000)) : Math.ceil(left / 1000)

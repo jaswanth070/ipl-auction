@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { CalendarDays, Copy, Download, ExternalLink, Gauge, Gavel, Link2, Lock, Mic, MonitorPlay, Pencil, Plus, Shield, SlidersHorizontal, Trash2, Trophy, UserRound, Users } from 'lucide-react'
 import { ROLES, TIERS, type AuctionEvent, type Player, type Role, type Rules, type Tier, type User } from '../engine/types.ts'
-import { ROLE_NAMES, ROLE_ONE, TIER_POINTS, alertsFor, cr, fairPrice, pace, scoreboard, statsOf, teamOf } from '../engine/rules.ts'
+import { ROLE_NAMES, ROLE_ONE, TIER_POINTS, alertsFor, cr, fairPrice, pace, scoreboard, statsOf, teamOf, toCome } from '../engine/rules.ts'
 import { TEAM_COLORS } from '../engine/seed.ts'
 import { api, notify, send, useEvent, useMeta, useNotice, useNow } from '../live.ts'
 import { Alerts, Chip, Panel, RoleIcon, Switch, TierMark, TopBar, tint } from '../ui/common.tsx'
@@ -57,7 +57,7 @@ function Live({ ev }: { ev: AuctionEvent }) {
       <dl className="kpis">
         <div><dt>Sold</dt><dd>{sold.length}<small>/{ev.teams.length * ev.rules.squad}</small></dd></div>
         <div><dt>Unsold</dt><dd>{unsold}</dd></div>
-        <div><dt>To come</dt><dd>{ev.queue.length}</dd></div>
+        <div><dt>To come</dt><dd>{toCome(ev)}</dd></div>
         <div><dt>Spent</dt><dd>{cr(Math.round(spent))}<small>/{ev.teams.length * ev.rules.purse} Cr</small></dd></div>
         <div><dt>Prices against fair</dt><dd>{diff > 0 ? '+' : diff < 0 ? '−' : ''}{Math.abs(diff)}%</dd></div>
         <div data-over={p.over > 2}><dt>Projected finish</dt><dd>{Math.round(p.projected)}<small>/{ev.rules.planMinutes} min</small></dd></div>
@@ -79,7 +79,7 @@ function Live({ ev }: { ev: AuctionEvent }) {
   )
 }
 
-function Dialog({ title, open, onClose, onSubmit, children, submit = 'Save' }: { title: string; open: boolean; onClose: () => void; onSubmit: (f: FormData) => void | Promise<void>; children: ReactNode; submit?: string }) {
+function Dialog({ title, open, onClose, onSubmit, children, submit = 'Save' }: { title: string; open: boolean; onClose: () => void; onSubmit: (f: FormData) => unknown; children: ReactNode; submit?: string }) {
   const ref = useRef<HTMLDialogElement | null>(null), [error, setError] = useState('')
   if (!open) return null
   const go = async (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); setError(''); try { await onSubmit(new FormData(e.currentTarget)); onClose() } catch (x) { setError((x as Error).message) } }

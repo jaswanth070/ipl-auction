@@ -3,9 +3,9 @@ import type { AuctionEvent, EventSummary, User } from './engine/types.ts'
 import type { Request } from '../server/access.ts'
 
 export interface Meta { events: EventSummary[]; users: User[]; lan: string[] }
-interface State { ready: boolean; user: User | null; setup: boolean; link: 'connecting' | 'open' | 'lost'; event: AuctionEvent | null; meta: Meta; notice: { n: number; text: string } }
+interface State { ready: boolean; user: User | null; setup: boolean; link: 'connecting' | 'open' | 'lost'; event: AuctionEvent | null; meta: Meta; notice: { n: number; text: string }; bidding: number; slow: boolean }
 
-let state: State = { ready: false, user: null, setup: false, link: 'connecting', event: null, meta: { events: [], users: [], lan: [] }, notice: { n: 0, text: '' } }
+let state: State = { ready: false, user: null, setup: false, link: 'connecting', event: null, meta: { events: [], users: [], lan: [] }, notice: { n: 0, text: '' }, bidding: 0, slow: false }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<State>) => { state = { ...state, ...patch }; listeners.forEach((l) => l()) }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
@@ -13,6 +13,9 @@ const useLive = <T>(pick: (s: State) => T) => useSyncExternalStore(subscribe, ()
 
 export const useSession = () => { const ready = useLive((s) => s.ready), user = useLive((s) => s.user), setup = useLive((s) => s.setup); return { ready, user, setup } }
 export const useLink = () => useLive((s) => s.link)
+/** True from pressing Bid until the server answers. */
+export const useBidding = () => useLive((s) => s.bidding > 0)
+export const useSlow = () => useLive((s) => s.slow)
 export const useMeta = () => useLive((s) => s.meta)
 export const useNotice = () => useLive((s) => s.notice)
 export const useMaybeEvent = () => useLive((s) => s.event)
@@ -47,27 +50,38 @@ function connect() {
     if (m.t === 'pong') {
       const rtt = Date.now() - m.sent
       samples = [...samples, { rtt, offset: m.now + rtt / 2 - Date.now() }].slice(-8)
+      if (state.slow !== rtt > 800) set({ slow: rtt > 800 })
       offset = samples.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset
     } else if (m.t === 'ev') {
       if (!samples.length) offset = m.now - Date.now()
       const event = { ...(m.full ? {} : state.event), ...m.patch }
       for (const k of m.drop) delete event[k]
-      set({ event, link: 'open' })
+      set({ event, link: 'open', ...(m.patch.lot || m.full ? { bidding: 0 } : {}) })
     } else if (m.t === 'me') set({ user: m.user })
     else if (m.t === 'meta') set({ meta: m })
-    else if (m.t === 'no') notify(m.why)
+    else if (m.t === 'no') { if (m.id === state.bidding) set({ bidding: 0 }); notify(m.why) }
   }
   socket.onclose = ({ code }) => {
     clearInterval(beat)
     if (code === 4401) { set({ user: null, link: 'connecting' }); connect(); return }
-    set({ link: 'lost' })
+    set({ link: 'lost', bidding: 0, slow: false })
     retry = window.setTimeout(connect, wait + Math.random() * 300)
     wait = Math.min(wait * 2, 5000)
   }
 }
+let sent = 0
 export function send(c: Request) {
-  if (state.link !== 'open' || ws?.readyState !== WebSocket.OPEN) return notify('Not connected')
-  ws.send(JSON.stringify({ t: 'cmd', c }))
+  if (state.link !== 'open' || ws?.readyState !== WebSocket.OPEN) { notify('Not connected'); return 0 }
+  ws.send(JSON.stringify({ t: 'cmd', id: ++sent, c }))
+  return sent
+}
+/** One bid at a time, so a double press cannot send two. */
+export function sendBid(team: string, amount: number) {
+  if (state.bidding) return
+  const id = send({ type: 'bid', team, amount })
+  if (!id) return
+  set({ bidding: id })
+  setTimeout(() => { if (state.bidding === id) set({ bidding: 0 }) }, 4000)
 }
 
 /* ---------- Accounts ---------- */

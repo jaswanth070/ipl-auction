@@ -178,13 +178,21 @@ export function scoreboard(ev: AuctionEvent): Score[] {
   }).sort((x, y) => y.total - x.total || y.stats.points - x.stats.points || y.value - x.value || y.pitch - x.pitch)
 }
 
+/** Time left on the current player, frozen while the clock is held. */
+export function lotClock(ev: AuctionEvent, now: number) {
+  const left = !ev.lot ? 0 : ev.status === 'live' ? Math.max(0, ev.lot.deadline - now) : ev.heldMs
+  return { left, share: ev.lot ? Math.min(1, left / ev.lot.window) : 0 }
+}
 export const setName = (ev: AuctionEvent, p: Player) => (ev.round === 'accelerated' ? 'Accelerated' : p.tier === 'A*' ? 'Marquee' : ROLE_NAMES[ev.skin][p.role])
+
+/** Players still to come. The queue is only built when the auction starts. */
+export const toCome = (ev: AuctionEvent) => (ev.status === 'setup' ? ev.players.length : ev.queue.length)
 
 export function pace(ev: AuctionEvent) {
   const avg = ev.lotsPlayed >= 5 ? ev.playedMs / ev.lotsPlayed : 28000
   const extra = ev.round === 'main' ? Math.min(ev.rules.nominations * ev.teams.length, 16) : 0
   const done = ev.status === 'complete'
-  const projected = (ev.playedMs + (done ? 0 : (ev.queue.length + extra) * avg)) / 60000
+  const projected = (ev.playedMs + (done ? 0 : (toCome(ev) + extra) * avg)) / 60000
   return { avg: avg / 1000, projected, over: projected - ev.rules.planMinutes }
 }
 

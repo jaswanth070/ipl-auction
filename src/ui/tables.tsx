@@ -1,19 +1,19 @@
 import type { AuctionEvent } from '../engine/types.ts'
 import { ROLES } from '../engine/types.ts'
-import { bidBlock, bidTone, cr, isOnline, nextBid, playerOf, scoreboard, statsOf, teamOf } from '../engine/rules.ts'
+import { bidBlock, bidTone, cr, isOnline, nextBid, playerOf, scoreboard, statsOf, teamOf, toCome } from '../engine/rules.ts'
 import { send } from '../live.ts'
 import { Blocked, Chip, Pips, RoleHeads, RoleIcon, TierMark, tint } from './common.tsx'
 
-export function TeamTable({ ev, controls }: { ev: AuctionEvent; controls?: boolean }) {
+export function TeamTable({ ev, controls, keys }: { ev: AuctionEvent; controls?: boolean; keys?: boolean }) {
   const scores = scoreboard(ev), next = nextBid(ev)
   const lead = ev.lot?.bids[ev.lot.bids.length - 1]?.team
   const bidding = ev.lot && (ev.lot.phase === 'open' || ev.lot.phase === 'bidding')
   return (
     <div className="scroll">
-      <table className="teams">
+      <table className={'teams' + (controls ? ' bidding' : '')}>
         <thead><tr><th>Team</th><th className="n">Purse</th><th className="n">Slots</th><th className="n">Max bid</th><RoleHeads ev={ev} /><th className="n">A*</th><th className="n">A</th><th className="n">Score</th><th>Time-outs</th>{controls && <th className="n">Bid</th>}</tr></thead>
         <tbody>
-          {ev.teams.map((t) => {
+          {ev.teams.map((t, i) => {
             const s = statsOf(ev, t.id), limit = ev.lot?.limits[t.id], rank = scores.findIndex((x) => x.team === t.id)
             const tone = bidding ? bidTone(ev, t.id, next) : 'ok', why = bidBlock(ev, t.id)
             return (
@@ -28,7 +28,7 @@ export function TeamTable({ ev, controls }: { ev: AuctionEvent; controls?: boole
                 <td className="n"><b>{scores[rank].total.toFixed(1)}</b> <small>{rank + 1}</small></td>
                 <td><button className="link" disabled={!controls || ev.status !== 'live' || t.timeoutsUsed >= ev.rules.timeouts} onClick={() => send({ type: 'timeout', team: t.id })} title="Call time-out" aria-label={`Call time-out for ${t.name}`}>
                   <span className="pips">{Array.from({ length: ev.rules.timeouts }, (_, i) => <i key={i} className={i < ev.rules.timeouts - t.timeoutsUsed ? 'on' : 'opt'} />)}</span></button></td>
-                {controls && <td className="n"><button className="btn small" disabled={!!why} onClick={() => send({ type: 'bid', team: t.id, amount: next })}>{why === 'Leading' ? 'Leading' : why ? '–' : cr(next)}</button></td>}
+                {controls && <td className="n"><button className="btn small" disabled={!!why} onClick={() => send({ type: 'bid', team: t.id, amount: next })}>{why === 'Leading' ? 'Leading' : why ? '–' : cr(next)}{keys && !why && i < 9 && <kbd>{i + 1}</kbd>}</button></td>}
               </tr>
             )
           })}
@@ -66,6 +66,7 @@ export function Leaderboard({ ev, compact, mine }: { ev: AuctionEvent; compact?:
 
 export function Upcoming({ ev, count = 6, team }: { ev: AuctionEvent; count?: number; team?: string }) {
   const stars = team ? teamOf(ev, team).shortlist : []
+  if (ev.status === 'setup') return <p className="none">{toCome(ev)} players. The order is drawn when the auction starts</p>
   if (!ev.queue.length) return <p className="none">Nobody left in this round</p>
   return <ol className="upcoming">{ev.queue.slice(0, count).map((id) => { const p = playerOf(ev, id); return (
     <li key={id} data-star={stars.includes(id)}><RoleIcon role={p.role} /><span>{p.name}</span><TierMark tier={p.tier} /><b>{p.points}</b></li>
