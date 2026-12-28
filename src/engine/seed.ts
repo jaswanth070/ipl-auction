@@ -1,5 +1,6 @@
 import { ROLES, TIERS, type AuctionEvent, type Player, type Rules, type Team } from './types.ts'
 import { botBid, reduceEvent } from './reducer.ts'
+import { CRICKETERS } from './cricketers.ts'
 import { TIER_POINTS, quickReserve, type Reserve } from './rules.ts'
 
 export const DEFAULT_RULES: Rules = {
@@ -10,9 +11,9 @@ export const DEFAULT_RULES: Rules = {
   timeouts: 2, timeoutSecs: 30, nominations: 3, planMinutes: 110,
 }
 export const TEAM_COLORS = ['#2A6FDB', '#E0661A', '#0B9C8C', '#B98A00', '#D1478F', '#2F8F3A', '#6A4BC4', '#C93430']
-const TEAM_SEED: [string, string, string][] = [
-  ['FAL', 'Falcon', 'Ira Menon'], ['HAR', 'Harbour', 'Dev Sethi'], ['SUM', 'Summit', 'Noor Qureshi'], ['IRN', 'Ironwood', 'Kabir Rao'],
-  ['MON', 'Monsoon', 'Tara Bose'], ['VAN', 'Vanguard', 'Leo Dsouza'], ['MER', 'Meridian', 'Anya Kapoor'], ['COB', 'Cobalt', 'Rhea Nair'],
+const TEAM_SEED: [string, string][] = [
+  ['FAL', 'Falcon'], ['HAR', 'Harbour'], ['SUM', 'Summit'], ['IRN', 'Ironwood'],
+  ['MON', 'Monsoon'], ['VAN', 'Vanguard'], ['MER', 'Meridian'], ['COB', 'Cobalt'],
 ]
 const FIRST = 'Aarit Bram Cato Darian Eshan Farid Gideon Hallam Ishir Joren Kiaan Lucan Mihir Nevan Osric Parth Quill Reyan Soren Tavish Umair Viraj Wystan Xander Yuvan Zubin Alder Bodhi Corin Dhruvan'.split(' ')
 const LAST = 'Vardhane Kelsing Thackley Marovar Ollander Pellworth Raskaran Sunderby Tamhane Underhill Velloor Wrenfield Yarrowby Zaveri Ashcombe Belgrani Corvane Devrukh Elmsworth Fenwari Gorsevale Haldwani Inverlock Jadhwar Kesterby Lohagar Merrivale'.split(' ')
@@ -30,13 +31,25 @@ export function makePlayers(seed = 7): Player[] {
       out.push({ id: 'p' + (n + 1), name: `${FIRST[(n * 7) % 30]} ${LAST[(n * 5 + Math.floor(n / 27)) % 27]}`, role, tier, points: lo + Math.floor(rand() * (hi - lo + 1)), status: 'pool' })
     }
   })
+  return shuffle(out, rand)
+}
+function shuffle<T>(out: T[], rand: () => number) {
   for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [out[i], out[j]] = [out[j], out[i]] }
   return out
 }
-export const makeTeams = (): Team[] => TEAM_SEED.map(([code, name, owner], i) => ({ id: code, code, name, owner, color: TEAM_COLORS[i], timeoutsUsed: 0, nominations: [], shortlist: [], pitch: null }))
+/** The real player pool. Points step down through each tier in list order. */
+export function makeCricketers(seed = 7): Player[] {
+  const out: Player[] = []
+  for (const role of ROLES) TIERS.forEach((tier, k) => {
+    const names = CRICKETERS[role][k].split(', '), [lo, hi] = TIER_POINTS[tier]
+    names.forEach((name, i) => out.push({ id: 'p' + (out.length + 1), name, role, tier, status: 'pool', points: names.length === 1 ? Math.round((lo + hi) / 2) : Math.round(hi - 1 - i * (hi - lo - 2) / (names.length - 1)) }))
+  })
+  return shuffle(out, rng(seed))
+}
+export const makeTeams = (): Team[] => TEAM_SEED.map(([code, name], i) => ({ id: code, code, name, owner: 'To be confirmed', color: TEAM_COLORS[i], timeoutsUsed: 0, nominations: [], shortlist: [], pitch: null }))
 export function makeEvent(id: string, name: string, date: string, skin: AuctionEvent['skin'] = 'cricket', simulate = false): AuctionEvent {
   return {
-    id, name, date, skin, status: 'setup', round: 'main', rules: structuredClone(DEFAULT_RULES), teams: makeTeams(), players: makePlayers(), 
+    id, name, date, skin, status: 'setup', round: 'main', rules: structuredClone(DEFAULT_RULES), teams: makeTeams(), players: skin === 'cricket' ? makeCricketers() : makePlayers(),
     queue: [], lot: null, fast: false, autoNext: true, simulate, screen: 'auction', heldMs: 0, playedMs: 0, lotsPlayed: 0, log: [], seq: 0, online: [],
   }
 }

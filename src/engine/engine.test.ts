@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ROLES } from './types.ts'
-import { bidBlock, cheapestFinish, fairPrice, increment, limitFor, nextBid, scoreboard, statsOf } from './rules.ts'
+import { TIER_POINTS, bidBlock, cheapestFinish, fairPrice, increment, limitFor, nextBid, scoreboard, statsOf, stockOf } from './rules.ts'
 import { botBid, botNominate, reduceEvent } from './reducer.ts'
-import { DEFAULT_RULES, makeEvent, makePlayers, rng } from './seed.ts'
+import { DEFAULT_RULES, makeCricketers, makeEvent, makePlayers, rng } from './seed.ts'
 
 const none = { BAT: 0, WK: 0, AR: 0, FST: 0, SPN: 0 }
 
@@ -12,6 +12,14 @@ test('player pool matches the game plan', () => {
   assert.equal(p.length, 160)
   assert.equal(new Set(p.map((x) => x.name)).size, 160)
   assert.deepEqual(['A*', 'A', 'B', 'C', 'D'].map((t) => p.filter((x) => x.tier === t).length), [16, 24, 40, 40, 40])
+})
+test('real cricketers keep the same balance, and cricket events use them', () => {
+  const p = makeCricketers()
+  assert.equal(new Set(p.map((x) => x.name)).size, 160)
+  assert.deepEqual(stockOf(p), stockOf(makePlayers()))
+  for (const x of p) assert.ok(x.name.length <= 32 && x.points >= TIER_POINTS[x.tier][0] && x.points <= TIER_POINTS[x.tier][1], x.name)
+  assert.deepEqual(makeEvent('x', 'x', '').players, p)
+  assert.deepEqual(makeEvent('x', 'x', '', 'business').players, makePlayers())
 })
 test('increments step at 5 and 10', () => assert.deepEqual([4.75, 5, 9.5, 10].map(increment), [0.25, 0.5, 0.5, 1]))
 test('fair price passes through the published points', () => assert.deepEqual([37, 52, 67, 82, 95].map(fairPrice), [1.35, 2.7, 5.4, 9.45, 13.5]))
