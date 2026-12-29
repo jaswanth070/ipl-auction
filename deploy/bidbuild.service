@@ -1,0 +1,22 @@
+[Unit]
+Description=Bid & Build
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/bidbuild/current
+
+[Service]
+User=bidbuild
+WorkingDirectory=/opt/bidbuild/current
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=8787 DATA_DIR=/var/lib/bidbuild TRUST_PROXY=1
+ExecStartPre=/usr/bin/node --disable-warning=ExperimentalWarning deploy/backup.mjs
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning server/index.ts
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/bidbuild
+
+[Install]
+WantedBy=multi-user.target
