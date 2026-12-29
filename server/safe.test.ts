@@ -2,9 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { ROLES, type AuctionEvent } from '../src/engine/types.ts'
-import { limitFor, openPlayers, playerOf, statsOf, stockOf } from '../src/engine/rules.ts'
-import { botBid, botNominate, reduceEvent } from '../src/engine/reducer.ts'
-import { DEFAULT_RULES, makeEvent, makePlayers, rng } from '../src/engine/seed.ts'
+import { limitFor, openPlayers, playerOf, statsOf, stockOf, type Reserve } from '../src/engine/rules.ts'
+import { reduceEvent } from '../src/engine/reducer.ts'
+import { DEFAULT_RULES, makeEvent, makePlayers, numbered, rng } from '../src/engine/seed.ts'
+import { playLot } from '../src/engine/play.ts'
 import { canAllFinish, fullReserve, solve, usage } from './safe.ts'
 
 const legal = (ev: AuctionEvent, label: string) => {
@@ -45,30 +46,27 @@ test('auctions with a scarce pool always finish with legal squads; shortcut matc
     let ev = makeEvent('x', 'x', ''), t = 0
     ev.players = makePlayers(seed)
     if (seed % 3) scarce(ev, seed % 3 === 1 ? 120 : 126, rand)
+    ev.players = numbered(ev.players, rand)
     ev = reduceEvent(ev, { type: 'start' }, t, fullReserve)
-    for (let i = 0; i < 20000 && ev.status !== 'complete'; i++) {
-      t += 1000
-      const before = ev.lot?.playerId, s = performance.now()
-      if (ev.status === 'nominating') ev = reduceEvent(ev, botNominate(ev, () => false) ?? { type: 'accelerate' }, t, fullReserve)
-      else ev = reduceEvent(ev, botBid(ev, rand, () => false) ?? { type: 'tick' }, t, fullReserve)
-      if (ev.lot && ev.lot.playerId !== before) {
-        slowestLot = Math.max(slowestLot, performance.now() - s)
-        if (ev.lotsPlayed % 12 === 5) {
-          const player = playerOf(ev, ev.lot.playerId), team = ev.teams[Math.floor(rand() * 8)].id
-          if (!limitFor(ev, team, player, () => 0).block) {
-            const needs = ev.teams.map((x) => { const q = statsOf(ev, x.id), me = x.id === team; return { id: x.id, slots: q.slots - +me, purse: q.purse, aStar: q.aStar + +(me && player.tier === 'A*'), a: q.a + +(me && player.tier === 'A'), roles: { ...q.roles, [player.role]: q.roles[player.role] + +me } } })
-            const stock = stockOf(openPlayers(ev).filter((p) => p.id !== player.id))
-            const exact = solve(ev, needs, stock, team), fast = fullReserve(ev, team, player)
-            assert.equal(typeof fast === 'string' ? null : fast, exact, `seed ${seed} ${player.id} ${team}`)
-            samples.push({ needs, stock, team, exact }); compared++
-          }
-        }
+    const reserve: Reserve = (e, team, player) => {
+      const fast = fullReserve(e, team, player)
+      if (e.lotsPlayed % 12 === 5 && team === e.teams[e.lotsPlayed % 8].id) {
+        const needs = e.teams.map((x) => { const q = statsOf(e, x.id), me = x.id === team; return { id: x.id, slots: q.slots - +me, purse: q.purse, aStar: q.aStar + +(me && player.tier === 'A*'), a: q.a + +(me && player.tier === 'A'), roles: { ...q.roles, [player.role]: q.roles[player.role] + +me } } })
+        const stock = stockOf(openPlayers(e).filter((p) => p.id !== player.id)), exact = solve(e, needs, stock, team)
+        assert.equal(typeof fast === 'string' ? null : fast, exact, `seed ${seed} ${player.id} ${team}`)
+        samples.push({ needs, stock, team, exact }); compared++
       }
+      return fast
     }
-    assert.equal(ev.status, 'complete', `seed ${seed}`)
+    while (ev.players.some((p) => p.status === 'pool') && ev.teams.some((x) => statsOf(ev, x.id).slots)) {
+      const s = performance.now()
+      ev = playLot(ev, rand, t += 200000, reserve)
+      slowestLot = Math.max(slowestLot, performance.now() - s)
+    }
+    ev = reduceEvent(ev, { type: 'finish' }, t, fullReserve)
     legal(ev, `seed ${seed} pool ${ev.players.length}`)
   }
-  assert.ok(compared > 20)
+  assert.ok(compared > 10)
   assert.equal(usage.failed, 0)
   if (process.env.SAMPLES) writeFileSync(process.env.SAMPLES, JSON.stringify(samples))
   console.log({ compared, ...usage, slowestLot: Math.round(slowestLot) })

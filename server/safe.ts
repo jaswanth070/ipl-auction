@@ -73,7 +73,7 @@ export const fullReserve: Reserve = (ev, teamId, player) => {
   })
   const mine = needs.find((n) => n.id === teamId)!
   const alone = cheapestPlan(ev.rules, mine.roles, mine.aStar, mine.a, stock)
-  if (!alone) return 'Breaks squad'
+  if (!alone) return 'Needs other roles'
   // If the others can finish with this team's cheapest picks removed, its own cheapest is the exact answer.
   const rest = { ...stock }
   for (const k in alone.picks) rest[k] -= alone.picks[k]

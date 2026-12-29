@@ -1,14 +1,13 @@
 import { ROLES, TIERS, type AuctionEvent, type Player, type Rules, type Team } from './types.ts'
-import { botBid, reduceEvent } from './reducer.ts'
-import { CRICKETERS } from './cricketers.ts'
-import { TIER_POINTS, quickReserve, type Reserve } from './rules.ts'
+import { CRICKETERS, DROPPED } from './cricketers.ts'
+import { TIER_POINTS } from './rules.ts'
 
 export const DEFAULT_RULES: Rules = {
   purse: 100, squad: 15,
   roleMin: { BAT: 4, WK: 1, AR: 2, FST: 3, SPN: 2 }, roleMax: { BAT: 6, WK: 2, AR: 4, FST: 5, SPN: 3 },
   capAStar: 3, capA: 5, base: { 'A*': 10, A: 7, B: 4, C: 2, D: 1 },
-  openSecs: 10, resetSecs: 8, lateSecs: 5, lateAfter: 6, fastOpenSecs: 6, fastResetSecs: 5,
-  timeouts: 2, timeoutSecs: 30, nominations: 3, planMinutes: 110,
+  clock: { MQ: 360, BAT: 300, WK: 300, AR: 300, FST: 240, SPN: 240 }, sealedSecs: 180,
+  breaks: true, breakCount: 2, breakSecs: 120, fillSquads: true,
 }
 export const TEAM_COLORS = ['#2A6FDB', '#E0661A', '#0B9C8C', '#B98A00', '#D1478F', '#2F8F3A', '#6A4BC4', '#C93430']
 const TEAM_SEED: [string, string][] = [
@@ -46,31 +45,43 @@ export function makeCricketers(seed = 7): Player[] {
   })
   return shuffle(out, rng(seed))
 }
-export const makeTeams = (): Team[] => TEAM_SEED.map(([code, name], i) => ({ id: code, code, name, owner: 'To be confirmed', color: TEAM_COLORS[i], timeoutsUsed: 0, nominations: [], shortlist: [], pitch: null }))
-export function makeEvent(id: string, name: string, date: string, skin: AuctionEvent['skin'] = 'cricket', simulate = false): AuctionEvent {
+export const makeTeams = (): Team[] => TEAM_SEED.map(([code, name], i) => ({ id: code, code, name, owner: 'To be confirmed', color: TEAM_COLORS[i], breaksUsed: 0, pitch: null }))
+const chance = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32
+/** Give every player a random number across all categories, so a number says nothing about who it is. */
+export function numbered(players: Player[], rand: () => number = chance): Player[] {
+  const nos = shuffle(players.map((_, i) => i + 1), rand)
+  return players.map((p, i) => ({ ...p, no: nos[i] }))
+}
+export function makeEvent(id: string, name: string, date: string, skin: AuctionEvent['skin'] = 'cricket', from?: AuctionEvent): AuctionEvent {
   return {
-    id, name, date, skin, status: 'setup', round: 'main', rules: structuredClone(DEFAULT_RULES), teams: makeTeams(), players: skin === 'cricket' ? makeCricketers() : makePlayers(),
-    queue: [], lot: null, fast: false, autoNext: true, simulate, screen: 'auction', heldMs: 0, playedMs: 0, lotsPlayed: 0, log: [], seq: 0, online: [],
+    id, name, date, skin, status: 'setup', rules: structuredClone(from?.rules ?? DEFAULT_RULES),
+    teams: from ? from.teams.map((t) => ({ ...t, breaksUsed: 0, pitch: null })) : makeTeams(), players: numbered(skin === 'cricket' ? makeCricketers() : makePlayers()),
+    lot: null, screen: 'auction', heldMs: 0, playedMs: 0, lotsPlayed: 0, log: [], seq: 0, online: [],
   }
 }
-/** A fresh copy to try things on: same teams, players and rules, with nothing sold. */
-export function practiceOf(ev: AuctionEvent, id: string): AuctionEvent {
-  return {
-    ...makeEvent(id, 'Practice', ev.date, ev.skin), practice: ev.id, rules: structuredClone(ev.rules),
-    teams: ev.teams.map((t) => ({ ...t, timeoutsUsed: 0, nominations: [], shortlist: [], pitch: null })),
-    players: ev.players.map(({ id, name, role, tier, points }) => ({ id, name, role, tier, points, status: 'pool' })),
-  }
+/** A fresh copy to try things on: same teams, players and settings, nothing sold, and different numbers so the real ones stay secret. */
+export const practiceOf = (ev: AuctionEvent, id: string): AuctionEvent => ({
+  ...makeEvent(id, 'Practice', ev.date, ev.skin, ev), practice: ev.id,
+  players: numbered(ev.players.map(({ id, name, role, tier, points }) => ({ id, name, role, tier, points, status: 'pool' as const }))),
+})
+/** An event that has not started and still holds the untouched first pool gets the one where everyone has a photo. */
+function withPhotos(ev: AuctionEvent): AuctionEvent {
+  if (ev.status !== 'setup' || ev.skin !== 'cricket') return ev
+  const fresh = makeCricketers(), now = new Set(fresh.map((p) => p.name)), has = new Set(ev.players.map((p) => p.name))
+  const first = ev.players.length === fresh.length && DROPPED.every((n) => has.has(n)) && ev.players.every((p) => p.status === 'pool' && (now.has(p.name) || DROPPED.includes(p.name)))
+  return first ? { ...ev, players: numbered(fresh) } : ev
 }
-/** Play `lots` lots on a simulated clock that ends at `now`. */
-export function fastForward(ev: AuctionEvent, lots: number, now: number, seed = 11, reserve: Reserve = quickReserve): AuctionEvent {
-  const rand = rng(seed)
-  let t = now - lots * 27000
-  ev = reduceEvent(ev, { type: 'start' }, t, reserve)
-  while (ev.lotsPlayed < lots && ev.lot) {
-    for (let bid = botBid(ev, rand, () => false); bid; bid = botBid(ev, rand, () => false)) { t += 1500 + rand() * 2500; ev = reduceEvent(ev, bid, t, reserve) }
-    t += 8000
-    ev = reduceEvent(ev, { type: 'hammer' }, t, reserve)
-    if (ev.lotsPlayed < lots) { t += 4000; ev = reduceEvent(ev, { type: 'next' }, t, reserve) }
+/** Bring an event saved by an earlier version up to date. Teams, sales and any edited player list are kept. */
+export const upgrade = (old: AuctionEvent): AuctionEvent => withPhotos(modern(old))
+function modern(old: AuctionEvent): AuctionEvent {
+  if (old.rules.clock) return old
+  const was = old as unknown as { rules: Record<string, unknown>; teams: Record<string, unknown>[]; status: string }
+  const kept = Object.fromEntries(Object.keys(DEFAULT_RULES).filter((k) => k in was.rules).map((k) => [k, was.rules[k]]))
+  return {
+    id: old.id, name: old.name, date: old.date, skin: old.skin, status: was.status === 'setup' || was.status === 'complete' ? was.status : 'paused',
+    rules: { ...structuredClone(DEFAULT_RULES), ...kept, ...('timeouts' in was.rules && { breakCount: Math.max(1, Number(was.rules.timeouts)), breaks: Number(was.rules.timeouts) > 0 }) },
+    teams: old.teams.map((t, i) => ({ id: t.id, code: t.code, name: t.name, owner: t.owner, color: t.color, pitch: t.pitch, breaksUsed: Number(was.teams[i].timeoutsUsed ?? 0) })),
+    players: numbered(old.players), lot: null, screen: 'auction', heldMs: 0, playedMs: old.playedMs, lotsPlayed: old.lotsPlayed,
+    log: old.log.filter((l) => ['sold', 'unsold', 'admin'].includes(l.kind)), seq: old.seq, online: [], ...(old.practice && { practice: old.practice }),
   }
-  return ev
 }

@@ -3,3 +3,6 @@ dist
 *.local
 data
 handover
+
+# Original portraits. The site uses the small ones that scripts/photos.py writes to public/players.
+public/player-images

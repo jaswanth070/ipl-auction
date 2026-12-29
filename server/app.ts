@@ -5,29 +5,18 @@ import { networkInterfaces } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { AuctionEvent, Db, EventSummary, User } from '../src/engine/types.ts'
-import { bidBlock, cr, nextBid, playerOf, type Reserve } from '../src/engine/rules.ts'
-import { LIVE_RULES, biddingOpen, botBid, botNominate, limitsFor, reduce, reduceEvent } from '../src/engine/reducer.ts'
-import { fastForward, makeEvent, practiceOf } from '../src/engine/seed.ts'
+import { playerOf } from '../src/engine/rules.ts'
+import { limitsFor, reduce, reduceEvent, refusal, undecided } from '../src/engine/reducer.ts'
+import { makeEvent, practiceOf, upgrade } from '../src/engine/seed.ts'
 import { Refused, authorise, parse, text, viewer, type Request } from './access.ts'
 import { canAllFinish, fullReserve } from './safe.ts'
 import { Store, type UserInput } from './store.ts'
 
-export interface Options { dataFile: string; dist?: string; trustProxy?: boolean; seedDemo?: boolean }
+export interface Options { dataFile: string; dist?: string; trustProxy?: boolean }
 interface Client { ws: WebSocket; user: User | null; token?: string; sent: Record<string, unknown> | null; alive: boolean; allowance: number }
 
-const MAX_CLIENTS = 500
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' }
-
-/** Remembers answers for the current squads, so the next player's limits can be worked out between lots. */
-function remembering(reserve: Reserve): Reserve {
-  let players: unknown, rules: unknown, known = new Map<string, ReturnType<Reserve>>()
-  return (ev, team, player) => {
-    if (ev.players !== players || ev.rules !== rules) { players = ev.players; rules = ev.rules; known = new Map() }
-    const key = `${ev.id}:${team}:${player.id}`
-    if (!known.has(key)) known.set(key, reserve(ev, team, player))
-    return known.get(key)!
-  }
-}
+const MAX_CLIENTS = 500, MAX_OPERATORS = 2
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json' }
 
 class Throttle {
   private hits = new Map<string, { n: number; until: number }>()
@@ -43,23 +32,22 @@ class Throttle {
 class HttpError extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status } }
 
 export function createApp(options: Options) {
-  const store = new Store(options.dataFile), reserve = remembering(fullReserve), view = viewer(), throttle = new Throttle()
+  const store = new Store(options.dataFile), reserve = fullReserve, view = viewer(), throttle = new Throttle()
   const clients = new Set<Client>()
   const setupCode = randomBytes(5).toString('hex').toUpperCase()
 
   /* ---------- State ---------- */
   function firstEvents(): Db {
-    let demo = makeEvent('demo', 'Leadership Offsite 2026', new Date().toISOString().slice(0, 10), 'cricket', true)
-    if (options.seedDemo !== false) demo = fastForward(demo, 58, Date.now(), 11, reserve)
-    return { activeId: demo.id, events: { [demo.id]: demo } }
+    const event = makeEvent('first', 'My auction', new Date().toISOString().slice(0, 10))
+    return { activeId: event.id, events: { [event.id]: event } }
   }
   /** Nothing moves after a restart until an operator resumes. */
   function settle(ev: AuctionEvent): AuctionEvent {
     const still = { ...ev, online: [] }
-    return ev.status === 'live' || ev.status === 'timeout' ? { ...still, status: 'paused', timeoutTeam: undefined, timeoutEnds: undefined, heldMs: ev.lot?.window ?? 0 } : still
+    return ev.status === 'live' || ev.status === 'break' ? { ...still, status: 'paused', breakTeam: undefined, breakEnds: undefined, heldMs: ev.status === 'break' ? ev.heldMs : Math.max(0, (ev.lot?.deadline ?? 0) - Date.now()) } : still
   }
   const loaded = store.loadEvents() ?? firstEvents()
-  let db: Db = { ...loaded, events: Object.fromEntries(Object.entries(loaded.events).map(([k, e]) => [k, settle(e)])) }
+  let db: Db = { ...loaded, events: Object.fromEntries(Object.entries(loaded.events).map(([k, e]) => [k, settle(upgrade(e))])) }
   store.saveEvents(db)
   const active = () => db.events[db.activeId]
 
@@ -79,7 +67,6 @@ export function createApp(options: Options) {
     db = next
     for (const c of clients) push(c)
     pushMeta()
-    prepareNext()
   }
   function push(c: Client) {
     // A client this far behind is better off reconnecting for a fresh copy.
@@ -91,20 +78,6 @@ export function createApp(options: Options) {
     c.sent = now
     if (full || drop.length || Object.keys(patch).length) c.ws.send(JSON.stringify({ t: 'ev', full, patch, drop, now: Date.now() }))
   }
-  /** Work out the next player's limits a team at a time while the current result is on screen. */
-  function prepareNext() {
-    const ev = active(), id = ev.queue[0]
-    if (!id || ev.status === 'setup' || biddingOpen(ev)) return
-    const player = playerOf(ev, id), teams = ev.teams.map((t) => t.id)
-    const step = () => {
-      const team = teams.pop(), cur = active()
-      if (!team || cur.players !== ev.players || cur.queue[0] !== id || biddingOpen(cur)) return
-      limitsFor({ ...cur, teams: cur.teams.filter((t) => t.id === team) }, player, (_, t, p) => reserve(cur, t, p))
-      setImmediate(step)
-    }
-    setImmediate(step)
-  }
-
   /* ---------- Commands ---------- */
   function run(user: User | null, input: unknown) {
     const now = Date.now(), ev = active(), c: Request = parse(input, ev)
@@ -112,7 +85,7 @@ export function createApp(options: Options) {
     const replace = (next: AuctionEvent) => commit({ ...db, events: { ...db.events, [ev.id]: next } })
     switch (c.type) {
       case 'newEvent': {
-        const event = makeEvent(randomUUID(), c.name, c.date, c.skin, c.simulate)
+        const event = makeEvent(randomUUID(), c.name, c.date, c.skin, c.copy ? ev : undefined)
         commit(reduce(reduce(db, { type: 'pause' }, now, reserve), { type: 'createEvent', event }, now, reserve))
         return syncOnline()
       }
@@ -133,39 +106,29 @@ export function createApp(options: Options) {
         return syncOnline()
       }
       case 'start':
-        if (ev.status !== 'setup') throw new Refused('Already started')
-        if (!canAllFinish(ev)) throw new Refused('The player pool cannot fill every squad under these rules')
-        break
-      case 'rules':
-        if (ev.status !== 'setup' && Object.keys(c.patch).some((k) => !LIVE_RULES.includes(k as never))) throw new Refused('Locked once the auction starts')
+        if (ev.status === 'setup' && !canAllFinish(ev)) throw new Refused('There are not enough players to fill every squad under these settings')
         break
       case 'savePlayer': case 'removePlayer': {
-        const id = c.type === 'savePlayer' ? c.player.id : c.id, old = ev.players.find((p) => p.id === id)
-        if (old?.status === 'sold' || (old && ev.lot?.playerId === old.id)) throw new Refused('That player is locked')
-        if (ev.status === 'complete') throw new Refused('The auction is complete')
+        const why = refusal(ev, c)
+        if (why) throw new Refused(why)
         const next = reduceEvent(ev, c.type === 'savePlayer' && !c.player.id ? { ...c, player: { ...c.player, id: randomUUID() } } : c, now, reserve)
         if (ev.status === 'setup') return replace(next)
         const unsafe = () => { throw new Refused('Some teams could not finish their squads after that') }
-        if (!biddingOpen(next)) { if (!canAllFinish(next)) unsafe(); return replace(next) }
-        const lot = next.lot!, limits = limitsFor(next, playerOf(next, lot.playerId), reserve), top = lot.bids.at(-1)
-        if (top ? limits[top.team].block || top.amount > limits[top.team].max : !canAllFinish(next)) unsafe()
+        if (!undecided(next)) { if (!canAllFinish(next)) unsafe(); return replace(next) }
+        const lot = next.lot!, limits = limitsFor(next, playerOf(next, lot.playerId), reserve)
+        const over = (team: string, amount: number) => amount > 0 && (limits[team].block !== null || amount > limits[team].max)
+        const offers = [...lot.bids.slice(-1), ...(lot.results ?? []), ...Object.entries(lot.offers ?? {}).map(([team, amount]) => ({ team, amount }))]
+        if (offers.some((o) => over(o.team, o.amount)) || (!offers.length && !canAllFinish(next))) unsafe()
         return replace({ ...next, lot: { ...lot, limits } })
       }
     }
+    const top = ev.lot?.bids.at(-1)
+    // Both operators may enter the same bid. The second one changes nothing.
+    if (c.type === 'bid' && top?.team === c.team && top.amount === c.amount) return
+    const why = refusal(ev, c)
+    if (why) throw new Refused(why)
     const next = reduceEvent(ev, c, now, reserve)
-    if (next === ev) {
-      if (c.type === 'bid') {
-        const lot = ev.lot
-        if (lot && biddingOpen(ev) && ev.status === 'live' && now <= lot.deadline && c.amount < nextBid(ev)) throw new Refused(lot.bids.at(-1)?.team === c.team ? 'You already lead' : 'Another bid came first')
-        throw new Refused(bidBlock(ev, c.team) === 'Leading' ? 'You already lead' : 'Bidding has closed')
-      }
-      if (c.type === 'hammer' || c.type === 'undo') throw new Refused('That just changed. Check and try again')
-      if (c.type === 'timeout') throw new Refused('No time-out available')
-      if (c.type === 'nominate') throw new Refused('Cannot nominate that player')
-      return
-    }
-    replace(next)
-    if (c.type === 'bid' && next.log[0] !== ev.log[0] && next.log[0].kind === 'blocked') throw new Refused(`${cr(c.amount)} Cr is not allowed: ${next.log[0].text.split(': ')[1]}`)
+    if (next !== ev) replace(next)
   }
 
   function syncOnline() {
@@ -175,21 +138,9 @@ export function createApp(options: Options) {
   }
 
   /* ---------- Clock ---------- */
-  let botAt = 0
   const clock = setInterval(() => {
-    try {
-      const now = Date.now()
-      let next = reduce(db, { type: 'tick' }, now, reserve)
-      const ev = next.events[next.activeId]
-      if (ev.simulate && now > botAt) {
-        botAt = now + 1100 + Math.random() * 2300
-        const manned = (t: string) => ev.online.includes(t)
-        const c = ev.status === 'nominating' ? botNominate(ev, manned) : botBid(ev, Math.random, manned)
-        if (c) next = reduce(next, c, now, reserve)
-      }
-      commit(next)
-    } catch (e) { console.error('Clock:', e) }
-  }, 100)
+    try { commit(reduce(db, { type: 'tick' }, Date.now(), reserve)) } catch (e) { console.error('Clock:', e) }
+  }, 200)
   const heartbeat = setInterval(() => {
     throttle.sweep()
     for (const c of clients) {
@@ -217,9 +168,10 @@ export function createApp(options: Options) {
   const password = (v: unknown) => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw new HttpError(400, 'Use at least 10 characters'); return v }
   const email = (v: unknown) => { const e = text(v, 120, 'Email').toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new HttpError(400, 'Email is not valid'); return e }
   function userInput(b: Record<string, unknown>, id?: string): UserInput {
-    const role = b.role === 'Admin' || b.role === 'Auctioneer' || b.role === 'Team' ? b.role : (() => { throw new HttpError(400, 'Choose a role') })()
+    const role = b.role === 'Admin' || b.role === 'Operator' || b.role === 'Auctioneer' || b.role === 'Team' ? b.role : (() => { throw new HttpError(400, 'Choose a role') })()
     const mail = email(b.email)
     if (store.emailTaken(mail, id)) throw new HttpError(409, 'That email is already in use')
+    if (role === 'Operator' && b.active !== false && store.users().filter((u) => u.role === 'Operator' && u.active && u.id !== id).length >= MAX_OPERATORS) throw new HttpError(409, `There can be at most ${MAX_OPERATORS} console operators`)
     if (role === 'Team' && !active().teams.some((t) => t.id === b.team)) throw new HttpError(400, 'Choose a team')
     return { name: text(b.name, 40, 'Name'), email: mail, role, team: role === 'Team' ? String(b.team) : undefined, canBid: role === 'Team' && b.canBid === true }
   }
@@ -239,7 +191,7 @@ export function createApp(options: Options) {
   let settingUp = false
   async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<unknown> {
     const token = cookieOf(req), me = store.session(token), ip = ipOf(req)
-    if (req.method === 'GET' && path === '/api/health') return { ok: true, live: Object.values(db.events).some((e) => e.status === 'live' || e.status === 'timeout') }
+    if (req.method === 'GET' && path === '/api/health') return { ok: true, live: Object.values(db.events).some((e) => e.status === 'live' || e.status === 'break') }
     if (req.method === 'GET' && path === '/api/me') return { user: me, setup: !store.hasAdmin() }
     if (!sameSite(req)) throw new HttpError(403, 'Not allowed')
     const signedIn = (user: User) => { const s = store.startSession(user.id); setCookie(req, res, s.token, s.maxAge); return { user: store.user(user.id) } }
@@ -321,7 +273,7 @@ export function createApp(options: Options) {
       target = join(root, 'index.html')
       if (!isFile(target)) { res.writeHead(503, { 'Content-Type': 'text/plain' }).end('Run "npm run build" first'); return }
     }
-    res.writeHead(200, { 'Content-Type': TYPES[extname(target)] ?? 'application/octet-stream', 'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' })
+    res.writeHead(200, { 'Content-Type': TYPES[extname(target)] ?? 'application/octet-stream', 'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : path.startsWith('/players/') ? 'public, max-age=604800' : 'no-cache' })
     createReadStream(target).on('error', () => res.destroy()).pipe(res)
   }
 

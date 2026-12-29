@@ -1,34 +1,28 @@
-import { useState } from 'react'
-import { alertsFor, toCome } from '../engine/rules.ts'
-import { useEvent, useNow } from '../live.ts'
-import { Alerts, Panel, Tabs, TopBar, useAwake } from '../ui/common.tsx'
-import { Board } from '../ui/Board.tsx'
-import { Controls } from '../ui/Controls.tsx'
-import { Pace } from '../ui/Pace.tsx'
-import { Bids, Leaderboard, Sales, TeamTable, Upcoming } from '../ui/tables.tsx'
+import { useEffect, useState } from 'react'
+import { undecided } from '../engine/reducer.ts'
+import { alertsFor } from '../engine/rules.ts'
+import { useEvent } from '../live.ts'
+import { Alerts, TopBar, useAwake } from '../ui/common.tsx'
+import { LastResult, NumberBoard, Stage } from '../ui/Stage.tsx'
+import { LeftByRole, TeamTable } from '../ui/tables.tsx'
 
+/** Read only. The auctioneer talks; the console operator does the pressing. */
 export function Auctioneer() {
-  const ev = useEvent(), now = useNow(1000)
-  const [tab, setTab] = useState<'bids' | 'ranks' | 'sales'>('bids')
+  const ev = useEvent(), alerts = alertsFor(ev)
+  // Leave a result up for a moment, then show the numbers so the next one can be called.
+  const result = ev.lot && !undecided(ev) ? ev.lot.playerId + ev.lotsPlayed : '', [seen, setSeen] = useState('')
+  useEffect(() => { if (!result) return; const t = setTimeout(() => setSeen(result), 7000); return () => clearTimeout(t) }, [result])
   useAwake()
-  const alerts = alertsFor(ev, now)
+  const shown = result && seen === result ? { ...ev, lot: null } : ev
   return (
-    <div className="screen auctioneer">
+    <div className="screen">
       <TopBar ev={ev} role="Auctioneer" guide="auctioneer" />
-      <main className="console">
-        <div className="main">
-          <Board ev={ev} />
-          <Panel title="Teams" className="fill"><TeamTable ev={ev} controls keys /></Panel>
-          <Panel title="Next up" extra={<span className="count">{toCome(ev)} left</span>}><Upcoming ev={ev} count={6} /></Panel>
-        </div>
-        <aside className="rail">
-          <Panel><Controls ev={ev} keys /></Panel>
-          <Panel title="Pace"><Pace ev={ev} /></Panel>
-          <Panel title="Alerts" extra={alerts.length > 0 && <span className="count">{alerts.length}</span>} className="alertpanel"><Alerts ev={ev} items={alerts} /></Panel>
-          <Panel className="fill" extra={<Tabs value={tab} onChange={setTab} options={[['bids', 'Bids'], ['ranks', 'Leaderboard'], ['sales', 'Sold']]} />}>
-            {tab === 'bids' ? <Bids ev={ev} /> : tab === 'ranks' ? <Leaderboard ev={ev} compact /> : <Sales ev={ev} />}
-          </Panel>
-        </aside>
+      <main className="glance">
+        <Stage ev={shown} idle={<NumberBoard ev={ev} />} />
+        {alerts.length > 0 && <Alerts ev={ev} items={alerts.slice(0, 2)} />}
+        <div className="sheet"><TeamTable ev={shown} /></div>
+        <footer className="strip"><h2>Players available</h2><LeftByRole ev={ev} /></footer>
+        <LastResult ev={ev} />
       </main>
     </div>
   )

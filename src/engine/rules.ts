@@ -1,4 +1,4 @@
-import { ROLES, type AuctionEvent, type Limit, type Player, type Role, type Rules, type Tier } from './types.ts'
+import { ROLES, type AuctionEvent, type Category, type Limit, type Lot, type Player, type Role, type Rules, type Tier } from './types.ts'
 
 export const ROLE_NAMES = {
   cricket: { BAT: 'Batters', WK: 'Wicketkeepers', AR: 'All-rounders', FST: 'Fast bowlers', SPN: 'Spinners' },
@@ -8,15 +8,21 @@ export const ROLE_ONE = {
   cricket: { BAT: 'Batter', WK: 'Wicketkeeper', AR: 'All-rounder', FST: 'Fast bowler', SPN: 'Spinner' },
   business: { BAT: 'Growth', WK: 'Risk', AR: 'Generalist', FST: 'Delivery', SPN: 'Analytics' },
 } as const
+export const CATEGORY_NAMES = {
+  cricket: { MQ: 'Marquee', ...ROLE_NAMES.cricket }, business: { MQ: 'Marquee', ...ROLE_NAMES.business },
+} as const
+export const categoryOf = (p: Player): Category => (p.tier === 'A*' ? 'MQ' : p.role)
 export const ROLE_SHORT = {
-  cricket: { BAT: 'BAT', WK: 'WK', AR: 'AR', FST: 'FAST', SPN: 'SPIN' },
-  business: { BAT: 'GRO', WK: 'RISK', AR: 'GEN', FST: 'DEL', SPN: 'ANA' },
+  cricket: { BAT: 'Bat', WK: 'Keeper', AR: 'All-r', FST: 'Fast', SPN: 'Spin' },
+  business: { BAT: 'Growth', WK: 'Risk', AR: 'General', FST: 'Delivery', SPN: 'Analytics' },
 } as const
 
 export const TIER_POINTS: Record<Tier, [number, number]> = { 'A*': [90, 100], A: [75, 89], B: [60, 74], C: [45, 59], D: [30, 44] }
 
+/** Suggested step to the next bid. The operator can type any higher amount. */
 export const increment = (bid: number) => (bid < 5 ? 0.25 : bid < 10 ? 0.5 : 1)
 
+/** What a player's points are worth. Only used for the Value marks and the admin's results page. */
 const CURVE: [number, number][] = [[30, 1.08], [37, 1.35], [52, 2.7], [67, 5.4], [82, 9.45], [95, 13.5], [100, 15.12]]
 export function fairPrice(points: number) {
   if (points <= CURVE[0][0]) return CURVE[0][1]
@@ -35,13 +41,6 @@ export function nextBid(ev: AuctionEvent) {
   if (!lot) return 0
   const last = lot.bids[lot.bids.length - 1]
   return last ? last.amount + increment(last.amount) : ev.rules.base[playerOf(ev, lot.playerId).tier]
-}
-
-/** Is this amount the next bid, or a whole number of steps above it? */
-export function onLadder(ev: AuctionEvent, amount: number) {
-  let step = nextBid(ev)
-  while (step < amount) step += increment(step)
-  return step === amount
 }
 
 export const playerOf = (ev: AuctionEvent, id: string) => ev.players.find((p) => p.id === id)!
@@ -119,7 +118,7 @@ export const cheapestFinish = (rules: Rules, roles: Record<Role, number>, aStar:
 export const openPlayers = (ev: AuctionEvent) => ev.players.filter((p) => p.status !== 'sold')
 
 /** What a team must hold back after winning `player`: an amount, or the reason it may not win. */
-export type Reserve = (ev: AuctionEvent, teamId: string, player: Player) => number | 'Needed by others' | 'Breaks squad'
+export type Reserve = (ev: AuctionEvent, teamId: string, player: Player) => number | 'Needed by others' | 'Needs other roles'
 
 /** Single-team check plus role minimums. The server swaps in the full check across all teams. */
 export const quickReserve: Reserve = (ev, teamId, player) => {
@@ -127,7 +126,7 @@ export const quickReserve: Reserve = (ev, teamId, player) => {
   const rest = openPlayers(ev).filter((p) => p.id !== player.id)
   const owed = ev.teams.reduce((n, t) => n + (t.id === teamId ? 0 : Math.max(0, r.roleMin[player.role] - statsOf(ev, t.id).roles[player.role])), 0)
   if (rest.filter((p) => p.role === player.role).length < owed) return 'Needed by others'
-  return cheapestFinish(r, { ...s.roles, [player.role]: s.roles[player.role] + 1 }, s.aStar + (player.tier === 'A*' ? 1 : 0), s.a + (player.tier === 'A' ? 1 : 0), rest) ?? 'Breaks squad'
+  return cheapestFinish(r, { ...s.roles, [player.role]: s.roles[player.role] + 1 }, s.aStar + (player.tier === 'A*' ? 1 : 0), s.a + (player.tier === 'A' ? 1 : 0), rest) ?? 'Needs other roles'
 }
 
 /** Highest amount a team may pay for this player. Worked out once, when the player comes up. */
@@ -144,22 +143,21 @@ export function limitFor(ev: AuctionEvent, teamId: string, player: Player, reser
   return max < r.base[player.tier] ? { max: Math.max(0, max), block: 'Purse' } : { max, block: null }
 }
 
-/** Reason a team cannot place the next bid, or null when it can. */
+/** Reason a team cannot pay this amount for the player on sale, or null when it can. */
 export function bidBlock(ev: AuctionEvent, teamId: string, amount = nextBid(ev)): string | null {
-  const lot = ev.lot
-  if (!lot || ev.status !== 'live' || (lot.phase !== 'open' && lot.phase !== 'bidding')) return 'Closed'
-  if (lot.bids[lot.bids.length - 1]?.team === teamId) return 'Leading'
-  const limit = lot.limits[teamId]
-  if (limit.block) return limit.block
-  return amount > limit.max ? 'Over max' : null
+  const limit = ev.lot!.limits[teamId]
+  return limit.block ?? (amount > limit.max ? 'Over limit' : null)
 }
+/** The highest sealed offer, or every team tied on it. "No bid" does not count. */
+export const topOffers = (lot: Lot) => (lot.results ?? []).filter((o, _, all) => o.amount > 0 && o.amount === all[0].amount)
+/** Teams that can still answer a sealed bid. */
+export const canOffer = (ev: AuctionEvent) => ev.teams.filter((t) => !ev.lot!.limits[t.id].block && (!ev.lot!.among || ev.lot!.among.includes(t.id))).map((t) => t.id)
 
-export const COMFORT_PER_SLOT = 2.5
-export function bidTone(ev: AuctionEvent, teamId: string, amount: number): 'ok' | 'tight' | 'stop' {
-  const l = ev.lot?.limits[teamId]
-  if (!l || l.block || amount > l.max) return 'stop'
-  const s = statsOf(ev, teamId)
-  return s.slots > 1 && (s.purse - amount) / (s.slots - 1) < COMFORT_PER_SLOT ? 'tight' : 'ok'
+/** The reveal opens one amount at a time, lowest first, on every screen together. */
+export const REVEAL_STEP = 1100
+export function revealed(lot: Lot, now: number) {
+  const all = lot.results ?? [], n = lot.phase !== 'revealed' ? all.length : Math.min(all.length, Math.floor((now - lot.revealedAt!) / REVEAL_STEP))
+  return { shown: n, done: n >= all.length }
 }
 
 export interface Score { team: string; strength: number; coverage: number; depth: number; value: number; purse: number; pitch: number; total: number; stats: TeamStats }
@@ -183,38 +181,28 @@ export function lotClock(ev: AuctionEvent, now: number) {
   const left = !ev.lot ? 0 : ev.status === 'live' ? Math.max(0, ev.lot.deadline - now) : ev.heldMs
   return { left, share: ev.lot ? Math.min(1, left / ev.lot.window) : 0 }
 }
-export const setName = (ev: AuctionEvent, p: Player) => (ev.round === 'accelerated' ? 'Accelerated' : p.tier === 'A*' ? 'Marquee' : ROLE_NAMES[ev.skin][p.role])
+export const clockText = (ms: number) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+export const minutes = (secs: number) => `${Math.round((secs / 60) * 10) / 10} min`
 
-/** Players still to come. The queue is only built when the auction starts. */
-export const toCome = (ev: AuctionEvent) => (ev.status === 'setup' ? ev.players.length : ev.queue.length)
-
-export function pace(ev: AuctionEvent) {
-  const avg = ev.lotsPlayed >= 5 ? ev.playedMs / ev.lotsPlayed : 28000
-  const extra = ev.round === 'main' ? Math.min(ev.rules.nominations * ev.teams.length, 16) : 0
-  const done = ev.status === 'complete'
-  const projected = (ev.playedMs + (done ? 0 : (toCome(ev) + extra) * avg)) / 60000
-  return { avg: avg / 1000, projected, over: projected - ev.rules.planMinutes }
+export const toCome = (ev: AuctionEvent) => ev.numbers ? ev.numbers.left.length : ev.players.filter((p) => p.status === 'pool' && p.id !== ev.lot?.playerId).length
+/** Hours the auction would take if every place in every squad used its full time. */
+export function longest(ev: AuctionEvent) {
+  const total = ev.players.reduce((n, p) => n + ev.rules.clock[categoryOf(p)], 0) / Math.max(1, ev.players.length)
+  return (total * ev.teams.length * ev.rules.squad) / 3600
 }
 
-export interface Alert { level: 'stop' | 'warn' | 'info'; text: string; team?: string }
-export function alertsFor(ev: AuctionEvent, now: number): Alert[] {
-  const out: Alert[] = []
-  if (ev.status === 'setup' || ev.status === 'complete') return out
-  for (const l of ev.log.slice(0, 5)) if (l.kind === 'blocked' && now - l.at < 15000) out.push({ level: 'stop', text: l.text, team: l.team })
-  const all = ev.teams.map((t) => statsOf(ev, t.id)), open = openPlayers(ev)
+export interface Alert { text: string; team?: string }
+/** Things worth saying out loud: a role running short, or a team running out of money. */
+export function alertsFor(ev: AuctionEvent): Alert[] {
+  if (ev.status === 'setup' || ev.status === 'complete') return []
+  const out: Alert[] = [], all = ev.teams.map((t) => statsOf(ev, t.id)), open = openPlayers(ev)
   for (const r of ROLES) {
-    const owed = all.reduce((n, s) => n + Math.max(0, ev.rules.roleMin[r] - s.roles[r]), 0)
-    const left = open.filter((p) => p.role === r).length
-    if (owed > 0 && left - owed <= 2) out.push({ level: left <= owed ? 'stop' : 'warn', text: `${ROLE_NAMES[ev.skin][r]}: ${left} left, ${owed} needed` })
+    const owed = all.reduce((n, s) => n + Math.max(0, ev.rules.roleMin[r] - s.roles[r]), 0), left = open.filter((p) => p.role === r).length
+    if (owed > 0 && left - owed <= 2) out.push({ text: `Only ${left} ${ROLE_NAMES[ev.skin][r].toLowerCase()} left, teams still need ${owed}` })
   }
-  for (const s of all) {
-    if (s.slots > 0 && s.purse / s.slots < COMFORT_PER_SLOT) out.push({ level: 'warn', team: s.id, text: `${cr(s.purse)} Cr for ${s.slots} slots` })
-  }
-  const off = all.filter((s) => !isOnline(ev, s.id))
-  if (off.length > 2) out.push({ level: 'warn', text: `${off.length} teams disconnected` })
-  else for (const s of off) out.push({ level: 'warn', team: s.id, text: 'Disconnected' })
-  const p = pace(ev)
-  if (p.over > 2) out.push({ level: 'warn', text: `Running ${Math.round(p.over)} min over plan` })
+  for (const s of all) if (s.slots > 0 && s.purse / s.slots < 2.5) out.push({ team: s.id, text: `${cr(s.purse)} Cr for ${s.slots} more players` })
   return out
 }
-export const isOnline = (ev: AuctionEvent, teamId: string) => ev.simulate || !!ev.practice || ev.online.includes(teamId)
+export const isOnline = (ev: AuctionEvent, teamId: string) => !!ev.practice || ev.online.includes(teamId)
+/** The file name of a player's photo in public/players. scripts/photos.py names them the same way. */
+export const photoName = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')

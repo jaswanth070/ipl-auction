@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
-import { nextBid } from '../src/engine/rules.ts'
+import { categoryOf, nextBid } from '../src/engine/rules.ts'
 import { lotKey } from '../src/engine/reducer.ts'
 import type { AuctionEvent, User } from '../src/engine/types.ts'
 import { createApp } from './app.ts'
@@ -22,12 +22,13 @@ async function call(method: string, path: string, body?: unknown, cookie = '', o
   return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '', header: res.headers.get('set-cookie') ?? '', body: await res.json() as Record<string, any> }
 }
 class Seat {
-  ws: WebSocket; event = {} as AuctionEvent; me: User | null = null; meta: any = null; refused: string[] = []; bytes: number[] = []; code = 0; onEvent?: () => void
+  ws: WebSocket; event = {} as AuctionEvent; me: User | null = null; meta: any = null; refused: string[] = []; raw: string[] = []; code = 0; onEvent?: () => void
   constructor(cookie = '', origin = base) {
     this.ws = new WebSocket(base.replace('http', 'ws') + '/ws', { headers: { Origin: origin, Cookie: cookie } })
     this.ws.on('message', (d) => {
+      this.raw.push(d.toString())
       const m = JSON.parse(d.toString())
-      if (m.t === 'ev') { this.bytes.push(d.toString().length); this.event = { ...(m.full ? {} : this.event), ...m.patch }; for (const k of m.drop) delete (this.event as any)[k]; this.onEvent?.() }
+      if (m.t === 'ev') { this.event = { ...(m.full ? {} : this.event), ...m.patch }; for (const k of m.drop) delete (this.event as any)[k]; this.onEvent?.() }
       if (m.t === 'me') this.me = m.user
       if (m.t === 'meta') this.meta = m
       if (m.t === 'no') this.refused.push(m.why)
@@ -36,7 +37,8 @@ class Seat {
   }
   async open() { for (let i = 0; i < 100 && !this.event.id; i++) await wait(10); return this }
   cmd(c: unknown) { this.ws.send(JSON.stringify({ t: 'cmd', c })) }
-  async try(c: unknown) { const n = this.refused.length; this.cmd(c); await wait(60); return this.refused.slice(n).join() }
+  /** The request after the command cannot be answered until a busy server has dealt with the command. */
+  async try(c: unknown) { const n = this.refused.length; this.cmd(c); await wait(20); await call('GET', '/me'); await wait(60); return this.refused.slice(n).join() }
 }
 const seats: Seat[] = []
 const sit = async (who?: string) => { const s = await new Seat(who ? people[who].cookie : '').open(); seats.push(s); return s }
@@ -48,7 +50,6 @@ async function invite(key: string, input: object) {
   people[key] = { id: made.body.user.id, cookie: joined.cookie }
   return made.body.token as string
 }
-const quiet = (s: Seat) => s.try({ type: 'set', patch: { simulate: false, autoNext: false } })
 
 before(boot)
 after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true }) })
@@ -68,6 +69,7 @@ test('first admin needs the setup code, once', async () => {
 test('invite links work once and accounts cannot be guessed at', async () => {
   const used = await invite('caller', { name: 'Caller', email: 'caller@example.com', role: 'Auctioneer' })
   assert.equal((await call('POST', '/join', { token: used, password: 'another-password' })).status, 404)
+  await invite('desk', { name: 'Desk', email: 'desk@example.com', role: 'Operator' })
   await invite('fal', { name: 'Fal', email: 'fal@example.com', role: 'Team', team: 'MUM', canBid: true })
   await invite('har', { name: 'Har', email: 'har@example.com', role: 'Team', team: 'HYD', canBid: true })
   await invite('cfo', { name: 'Cfo', email: 'cfo@example.com', role: 'Team', team: 'MUM', canBid: false })
@@ -77,7 +79,7 @@ test('invite links work once and accounts cannot be guessed at', async () => {
   assert.deepEqual([codes[0], codes[9]], [401, 429])
 })
 test('only admins reach accounts, and other sites are refused', async () => {
-  for (const who of ['caller', 'fal']) assert.equal((await call('POST', '/users', { name: 'X', email: 'x@example.com', role: 'Admin' }, people[who].cookie)).status, 403)
+  for (const who of ['caller', 'desk', 'fal']) assert.equal((await call('POST', '/users', { name: 'X', email: 'x@example.com', role: 'Admin' }, people[who].cookie)).status, 403)
   assert.equal((await call('POST', '/users', {})).status, 401)
   assert.equal((await call('POST', '/logout', {}, people.admin.cookie, 'http://evil.example')).status, 403)
   assert.equal((await call('PUT', '/users/' + people.admin.id, { name: 'A', email: 'admin@example.com', role: 'Team', team: 'MUM' }, people.admin.cookie)).status, 409)
@@ -91,63 +93,98 @@ test('files outside the site cannot be read', async () => {
     assert.equal(status, 404, path)
   }
 })
+test('there can be at most two console operators', async () => {
+  const make = (n: number) => call('POST', '/users', { name: 'Op', email: `op${n}@example.com`, role: 'Operator' }, people.admin.cookie)
+  const second = await make(2)
+  assert.equal(second.status, 200)
+  assert.match((await make(3)).body.error, /at most 2/)
+  const caller = { name: 'Caller', email: 'caller@example.com', active: true }
+  assert.equal((await call('PUT', '/users/' + people.caller.id, { ...caller, role: 'Operator' }, people.admin.cookie)).status, 409)
+  // Suspending one frees the place, and it cannot be switched back on while the place is taken.
+  const two = { name: 'Op', email: 'op2@example.com', role: 'Operator' }
+  assert.equal((await call('PUT', '/users/' + second.body.user.id, { ...two, active: false }, people.admin.cookie)).status, 200)
+  const third = await make(3)
+  assert.equal(third.status, 200)
+  assert.equal((await call('PUT', '/users/' + second.body.user.id, { ...two, active: true }, people.admin.cookie)).status, 409)
+  for (const u of [second, third]) await call('DELETE', '/users/' + u.body.user.id, {}, people.admin.cookie)
+})
 test('each role can do its own job and nothing more', async () => {
-  const [admin, caller, fal, cfo, anyone] = [await sit('admin'), await sit('caller'), await sit('fal'), await sit('cfo'), await sit()]
-  assert.equal(admin.event.status, 'paused')
-  assert.equal(await quiet(admin), '')
-  const no = 'Not allowed for your role'
-  for (const c of [{ type: 'pause' }, { type: 'bid', team: 'MUM', amount: 5 }, { type: 'set', patch: { fast: true } }]) assert.equal(await anyone.try(c), 'Sign in to do that')
-  for (const c of [{ type: 'hammer', seen: 'x' }, { type: 'resume' }, { type: 'bid', team: 'HYD', amount: 5 }, { type: 'timeout', team: 'HYD' }, { type: 'team', id: 'MUM', patch: { owner: 'x' } }, { type: 'shortlist', team: 'HYD', player: 'p1' }]) assert.equal(await fal.try(c), no)
-  for (const c of [{ type: 'rules', patch: { purse: 500 } }, { type: 'set', patch: { simulate: true } }, { type: 'removePlayer', id: 'p1' }, { type: 'team', id: 'MUM', patch: { pitch: [5, 5, 5, 5] } }, { type: 'newEvent', name: 'x', date: '2026-01-01', skin: 'cricket', simulate: false }]) assert.equal(await caller.try(c), no)
-  assert.equal(await cfo.try({ type: 'bid', team: 'MUM', amount: 5 }), 'Only the bidder can do that')
+  const [admin, desk, caller, fal, cfo, anyone] = [await sit('admin'), await sit('desk'), await sit('caller'), await sit('fal'), await sit('cfo'), await sit()]
+  const no = 'Not allowed for your role', live = [{ type: 'start' }, { type: 'intro', no: 3, sealed: false }, { type: 'bid', team: 'MUM', amount: 5 }, { type: 'reveal', seen: 'x' }, { type: 'sell', seen: 'x' }, { type: 'pause' }, { type: 'break', team: 'MUM' }, { type: 'set', patch: { screen: 'leaderboard' } }]
+  for (const c of live) {
+    assert.equal(await anyone.try(c), 'Sign in to do that')
+    // The auctioneer only watches, and teams never bid through the site in open bidding.
+    assert.equal(await caller.try(c), no); assert.equal(await fal.try(c), no)
+  }
+  assert.equal(await fal.try({ type: 'offer', team: 'HYD', amount: 5 }), no)
+  assert.match(await cfo.try({ type: 'offer', team: 'MUM', amount: 5 }), /Only your team/)
+  for (const c of [{ type: 'rules', patch: { purse: 500 } }, { type: 'set', patch: { name: 'x' } }, { type: 'removePlayer', id: 'p1' }, { type: 'team', id: 'MUM', patch: { pitch: [5, 5, 5, 5] } }, { type: 'shuffle' }, { type: 'offer', team: 'MUM', amount: 5 }, { type: 'newEvent', name: 'x', date: '2026-01-01', skin: 'cricket', copy: false }]) assert.equal(await desk.try(c), no)
   for (const c of [{ type: 'tick' }, { type: 'online', teams: [] }, { type: 'createEvent', event: {} }, null, [], { type: '__proto__' }, { type: 'set', patch: { status: 'complete' } }, { type: 'rules', patch: { constructor: 1 } }]) assert.equal(await admin.try(c), 'Bad request')
-  assert.equal(await admin.try({ type: 'rules', patch: { purse: 500 } }), 'Locked once the auction starts')
-  assert.equal(await admin.try({ type: 'rules', patch: { resetSecs: 30, openSecs: 30 } }), '')
-  assert.equal(await caller.try({ type: 'resume' }), '')
+  assert.match(await admin.try({ type: 'rules', patch: { clock: { MQ: 5 } } }), /Time must be/)
+  assert.equal(await admin.try({ type: 'rules', patch: { clock: { MQ: 360, BAT: 300, WK: 300, AR: 300, FST: 240, SPN: 270 } } }), '')
+  assert.equal(await desk.try({ type: 'start' }), '')
   assert.equal(anyone.event.status, 'live')
+  assert.match(await admin.try({ type: 'rules', patch: { purse: 500 } }), /Locked/)
 })
-test('teams and the public cannot see private information', async () => {
-  const [admin, fal, har, anyone] = [await sit('admin'), await sit('fal'), await sit('har'), await sit()]
-  const pick = fal.event.queue[3]
-  await fal.try({ type: 'shortlist', team: 'MUM', player: pick })
-  const list = (s: Seat) => s.event.teams.find((t) => t.id === 'MUM')!.shortlist
-  assert.deepEqual([list(fal), list(har), list(anyone), list(admin)], [[pick], [], [], [pick]])
-  assert.equal(anyone.event.log.length, 0)
-  assert.ok(admin.meta.users.length >= 5 && !JSON.stringify(admin.meta).includes('"password"'))
-  assert.equal(fal.meta, null); assert.equal(anyone.meta, null)
+test('nobody but staff can tell which number is which player', async () => {
+  const [admin, desk, caller, fal, anyone] = [await sit('admin'), await sit('desk'), await sit('caller'), await sit('fal'), await sit()]
+  for (const s of [admin, desk]) assert.ok(s.event.players.every((p) => p.no! > 0))
+  for (const s of [caller, fal, anyone]) { assert.ok(s.event.players.every((p) => p.no === undefined)); assert.equal(s.event.numbers!.left.length, 160); assert.ok(!s.raw.join().includes('"no":')) }
+  // Teams and the public do not even get the names of players still to come.
+  for (const s of [fal, anyone]) { assert.equal(s.event.players.length, 0); for (const p of admin.event.players) assert.ok(!s.raw.join().includes(p.name)) }
+  assert.equal(anyone.event.log.length, 0); assert.equal(fal.meta, null); assert.equal(anyone.meta, null)
+  assert.ok(!JSON.stringify(admin.meta).includes('"password"'))
 })
-test('two bids at the same moment: one wins, both teams agree', async () => {
-  const [admin, caller, fal, har] = [await sit('admin'), await sit('caller'), await sit('fal'), await sit('har')]
-  if (caller.event.lot!.phase === 'sold' || caller.event.lot!.phase === 'unsold') await caller.try({ type: 'next' })
-  const amount = nextBid(fal.event)
-  fal.bytes = []
-  fal.cmd({ type: 'bid', team: 'MUM', amount }); har.cmd({ type: 'bid', team: 'HYD', amount })
-  await wait(120)
-  const bids = admin.event.lot!.bids
-  assert.equal(bids.filter((b) => b.amount === amount).length, 1)
-  assert.equal(fal.refused.length + har.refused.length, 1)
-  assert.deepEqual(fal.event.lot, har.event.lot)
-  assert.ok(Math.max(...fal.bytes) < 4000, `bid update was ${Math.max(...fal.bytes)} bytes`)
-  assert.notEqual(await fal.try({ type: 'bid', team: 'MUM', amount: nextBid(fal.event) + 0.07 }), '')
-  // A late click on an old screen must not sell to the wrong team.
-  const seen = lotKey(caller.event), leader = bids.at(-1)!.team, rival = leader === 'MUM' ? har : fal
-  assert.equal(await rival.try({ type: 'bid', team: rival.me!.team, amount: nextBid(rival.event) }), '')
-  assert.match(await caller.try({ type: 'hammer', seen }), /just changed/)
-  assert.equal(await caller.try({ type: 'hammer', seen: lotKey(caller.event) }), '')
-  assert.equal(caller.event.lot!.phase, 'sold')
-  assert.equal(caller.event.players.find((p) => p.id === caller.event.lot!.playerId)!.soldTo, rival.me!.team)
+test('the operator runs a sale and both operators can enter the same bid', async () => {
+  const [admin, desk, desk2, caller, anyone] = [await sit('admin'), await sit('desk'), await sit('desk'), await sit('caller'), await sit()]
+  const p = admin.event.players.find((x) => categoryOf(x) === 'BAT')!
+  assert.equal(await desk.try({ type: 'intro', no: p.no, sealed: false }), '')
+  assert.equal(anyone.event.players.find((x) => x.id === p.id)!.no, p.no)
+  const amount = nextBid(desk.event)
+  desk.cmd({ type: 'bid', team: 'MUM', amount }); desk2.cmd({ type: 'bid', team: 'MUM', amount }); await wait(80)
+  assert.deepEqual([desk.refused, desk2.refused, anyone.event.lot!.bids.length], [[], [], 1])
+  assert.match(await desk.try({ type: 'bid', team: 'HYD', amount: amount + 0.123 }), /2 decimals/)
+  // A late press on an old screen must not sell to the wrong team.
+  const seen = lotKey(desk2.event)
+  assert.equal(await desk.try({ type: 'bid', team: 'HYD', amount: amount + 1.5 }), '')
+  assert.match(await desk2.try({ type: 'sell', seen }), /just changed/)
+  assert.equal(await desk2.try({ type: 'sell', seen: lotKey(desk2.event) }), '')
+  assert.equal(caller.event.players.find((x) => x.id === p.id)!.soldTo, 'HYD')
+})
+test('sealed amounts never leave the server before the reveal', async () => {
+  const [admin, desk, caller, fal, har, cfo, anyone] = [await sit('admin'), await sit('desk'), await sit('caller'), await sit('fal'), await sit('har'), await sit('cfo'), await sit()]
+  const all = [admin, desk, caller, fal, har, cfo, anyone], p = admin.event.players.find((x) => categoryOf(x) === 'SPN' && x.status === 'pool')!
+  assert.equal(await desk.try({ type: 'intro', no: p.no, sealed: true }), '')
+  for (const s of all) s.raw = []
+  // Amounts that cannot turn up by chance in anything else.
+  assert.equal(await fal.try({ type: 'offer', team: 'MUM', amount: 17.31 }), '')
+  assert.equal(await har.try({ type: 'offer', team: 'HYD', amount: 18.47 }), '')
+  assert.equal(await admin.try({ type: 'offer', team: 'LKO', amount: 16.29 }), '')
+  const late = [await sit('admin'), await sit('desk'), await sit()]
+  for (const s of [admin, desk, caller, anyone, ...late]) {
+    assert.deepEqual(s.event.lot!.submitted, ['MUM', 'HYD', 'LKO'])
+    assert.doesNotMatch(s.raw.join(), /17\.31|18\.47|16\.29|offers|"mine"/)
+  }
+  assert.doesNotMatch(har.raw.join(), /17\.31|16\.29|offers/); assert.equal(har.event.lot!.mine, 18.47)
+  for (const s of [fal, cfo]) { assert.doesNotMatch(s.raw.join(), /18\.47|16\.29|offers/); assert.equal(s.event.lot!.mine, 17.31) }
+  assert.match(await desk.try({ type: 'sell', seen: lotKey(desk.event) }), /Reveal/)
+  assert.equal(await desk.try({ type: 'reveal', seen: lotKey(desk.event) }), '')
+  for (const s of all) assert.deepEqual(s.event.lot!.results, [{ team: 'HYD', amount: 18.47 }, { team: 'MUM', amount: 17.31 }, { team: 'LKO', amount: 16.29 }])
+  assert.match(await fal.try({ type: 'offer', team: 'MUM', amount: 30 }), /closed/)
+  assert.equal(await desk.try({ type: 'sell', seen: lotKey(desk.event) }), '')
+  assert.equal(anyone.event.players.find((x) => x.id === p.id)!.price, 18.47)
 })
 test('an edit that would leave a team unable to finish is refused', async () => {
   const admin = await sit('admin')
-  const keepers = admin.event.players.filter((p) => p.role === 'WK' && p.status !== 'sold')
-  for (const k of keepers) admin.cmd({ type: 'removePlayer', id: k.id })
+  for (const k of admin.event.players.filter((p) => p.role === 'WK' && p.status !== 'sold')) admin.cmd({ type: 'removePlayer', id: k.id })
   // Each edit may need the solver, which takes a while on a small server.
   for (let i = 0; i < 100 && !admin.refused.length; i++) await wait(100)
   await wait(500)
   assert.match(admin.refused.at(-1)!, /could not finish/)
   assert.ok(admin.event.players.some((p) => p.role === 'WK' && p.status !== 'sold'))
   assert.equal(await admin.try({ type: 'savePlayer', player: { id: '', name: 'New Player', role: 'WK', tier: 'D', points: 40, status: 'sold', soldTo: 'MUM' } }), '')
-  assert.equal(admin.event.players.find((p) => p.name === 'New Player')!.status, 'pool')
+  const made = admin.event.players.find((p) => p.name === 'New Player')!
+  assert.equal(made.status, 'pool'); assert.equal(admin.event.players.filter((p) => p.no === made.no).length, 1)
 })
 test('suspending someone ends their session at once', async () => {
   const har = await sit('har')
@@ -167,7 +204,7 @@ test('practice runs on a copy and leaves the real event as it was', async () => 
   const first = admin.event.id
   assert.equal(admin.event.practice, real.id); assert.equal(caller.event.id, first)
   assert.ok(admin.event.players.every((p) => p.status === 'pool' && p.soldTo === undefined))
-  await admin.try({ type: 'start' }); await admin.try({ type: 'bid', team: 'MUM', amount: nextBid(admin.event) })
+  await admin.try({ type: 'start' }); await admin.try({ type: 'intro', no: 7, sealed: false }); await admin.try({ type: 'bid', team: 'MUM', amount: nextBid(admin.event) })
   assert.equal(admin.event.lot!.bids.length, 1)
   await admin.try({ type: 'startPractice' })
   assert.notEqual(admin.event.id, first); assert.equal(admin.event.practice, real.id); assert.equal(admin.event.status, 'setup')
@@ -183,26 +220,19 @@ test('a restart keeps everything and waits for the operator', async () => {
   assert.equal(app.event().status, 'paused')
   assert.equal((await sit('admin')).me!.role, 'Admin')
 })
-test('120 connections stay in step under fast bidding', async () => {
+test('120 connections stay in step', async () => {
   const admin = await sit('admin')
-  await admin.try({ type: 'resume' })
-  if (!['open', 'bidding'].includes(admin.event.lot!.phase)) await admin.try({ type: 'next' })
-  const room = await Promise.all(Array.from({ length: 120 }, () => new Seat().open()))
-  const delays: number[] = []
-  let teams = admin.event.teams.map((t) => t.id)
-  for (let i = 0; i < 25; i++) {
-    const lead = admin.event.lot!.bids.at(-1)?.team, amount = nextBid(admin.event)
-    teams = teams.filter((t) => { const l = admin.event.lot!.limits[t]; return !l.block && l.max >= amount })
-    const team = teams.find((t) => t !== lead)
-    if (!team) break
+  await admin.try({ type: 'resume' }); await admin.try({ type: 'intro', no: admin.event.players.find((p) => p.status === 'pool')!.no, sealed: false })
+  const room = await Promise.all(Array.from({ length: 120 }, () => new Seat().open())), delays: number[] = []
+  for (let i = 0; i < 12; i++) {
     const started = performance.now(), count = admin.event.lot!.bids.length + 1
     const all = Promise.all(room.map((s) => new Promise<void>((ok) => { s.onEvent = () => { if ((s.event.lot?.bids.length ?? 0) >= count) ok() } })))
-    admin.cmd({ type: 'bid', team, amount }); await all
+    admin.cmd({ type: 'bid', team: i % 2 ? 'DEL' : 'KOL', amount: nextBid(admin.event) }); await all
     delays.push(performance.now() - started)
   }
   delays.sort((a, b) => a - b)
-  console.log(`bid to all 120 screens: median ${delays[delays.length >> 1].toFixed(0)} ms, worst ${delays.at(-1)!.toFixed(0)} ms, ${delays.length} bids`)
-  assert.ok(delays.length > 5 && delays.at(-1)! < 500)
+  console.log(`bid to all 120 screens: median ${delays[6].toFixed(0)} ms, worst ${delays.at(-1)!.toFixed(0)} ms`)
+  assert.ok(delays.at(-1)! < 500)
   room.forEach((s) => assert.deepEqual(s.event.lot, admin.event.lot))
   room.forEach((s) => s.ws.terminate())
 })

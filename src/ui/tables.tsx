@@ -1,62 +1,25 @@
-import type { AuctionEvent } from '../engine/types.ts'
-import { ROLES } from '../engine/types.ts'
-import { bidBlock, bidTone, cr, isOnline, nextBid, playerOf, scoreboard, statsOf, teamOf, toCome } from '../engine/rules.ts'
-import { send } from '../live.ts'
-import { Blocked, Chip, Pips, RoleHeads, RoleIcon, TierMark, tint } from './common.tsx'
+import { ROLES, type AuctionEvent } from '../engine/types.ts'
+import { ROLE_NAMES, canOffer, cr, openPlayers, scoreboard, statsOf, teamOf } from '../engine/rules.ts'
+import { Chip, RoleIcon, tint } from './common.tsx'
 
-export function TeamTable({ ev, controls, keys }: { ev: AuctionEvent; controls?: boolean; keys?: boolean }) {
-  const scores = scoreboard(ev), next = nextBid(ev)
-  const lead = ev.lot?.bids[ev.lot.bids.length - 1]?.team
-  const bidding = ev.lot && (ev.lot.phase === 'open' || ev.lot.phase === 'bidding')
+/** Every team on one line: money, what they can pay now, and who they still have to buy. */
+export function TeamTable({ ev, mine }: { ev: AuctionEvent; mine?: string }) {
+  const lot = ev.lot?.phase === 'bidding' ? ev.lot : null, lead = ev.lot?.bids.at(-1)?.team
   return (
-    <div className="scroll">
-      <table className={'teams' + (controls ? ' bidding' : '')}>
-        <thead><tr><th>Team</th><th className="n">Purse</th><th className="n">Slots</th><th className="n">Max bid</th><RoleHeads ev={ev} /><th className="n">A*</th><th className="n">A</th><th className="n">Score</th><th>Time-outs</th>{controls && <th className="n">Bid</th>}</tr></thead>
-        <tbody>
-          {ev.teams.map((t, i) => {
-            const s = statsOf(ev, t.id), limit = ev.lot?.limits[t.id], rank = scores.findIndex((x) => x.team === t.id)
-            const tone = bidding ? bidTone(ev, t.id, next) : 'ok', why = bidBlock(ev, t.id)
-            return (
-              <tr key={t.id} data-lead={lead === t.id} style={tint(t.color)}>
-                <td><Chip ev={ev} id={t.id} name /><i className="online" data-on={isOnline(ev, t.id)} title={isOnline(ev, t.id) ? 'Connected' : 'Disconnected'} /></td>
-                <td className="n purse"><b>{cr(s.purse)}</b><i className="mini"><i style={{ width: (s.purse / ev.rules.purse) * 100 + '%' }} /></i></td>
-                <td className="n">{s.slots}</td>
-                <td className="n">{!bidding || !limit ? '–' : limit.block ? <Blocked why={limit.block} /> : <span className="max" data-tone={tone}>{cr(limit.max)}</span>}</td>
-                {ROLES.map((r) => <td key={r}><Pips ev={ev} s={s} role={r} /></td>)}
-                <td className="n" data-full={s.aStar >= ev.rules.capAStar}>{s.aStar}/{ev.rules.capAStar}</td>
-                <td className="n" data-full={s.a >= ev.rules.capA}>{s.a}/{ev.rules.capA}</td>
-                <td className="n"><b>{scores[rank].total.toFixed(1)}</b> <small>{rank + 1}</small></td>
-                <td><button className="link" disabled={!controls || ev.status !== 'live' || t.timeoutsUsed >= ev.rules.timeouts} onClick={() => send({ type: 'timeout', team: t.id })} title="Call time-out" aria-label={`Call time-out for ${t.name}`}>
-                  <span className="pips">{Array.from({ length: ev.rules.timeouts }, (_, i) => <i key={i} className={i < ev.rules.timeouts - t.timeoutsUsed ? 'on' : 'opt'} />)}</span></button></td>
-                {controls && <td className="n"><button className="btn small" disabled={!!why} onClick={() => send({ type: 'bid', team: t.id, amount: next })}>{why === 'Leading' ? 'Leading' : why ? '–' : cr(next)}{keys && !why && i < 9 && <kbd>{i + 1}</kbd>}</button></td>}
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-const PARTS = [['strength', 'Strength', 35], ['coverage', 'Coverage', 15], ['depth', 'Depth', 5], ['value', 'Value', 15], ['purse', 'Purse', 10], ['pitch', 'Pitch', 20]] as const
-export function Leaderboard({ ev, compact, mine }: { ev: AuctionEvent; compact?: boolean; mine?: string }) {
-  const rows = scoreboard(ev)
-  if (compact) return (
-    <ol className="ranks">{rows.map((r) => (
-      <li key={r.team} style={tint(teamOf(ev, r.team).color)} data-mine={r.team === mine}><Chip ev={ev} id={r.team} name /><i className="mini"><i style={{ width: r.total + '%' }} /></i><b>{r.total.toFixed(1)}</b></li>
-    ))}</ol>
-  )
-  return (
-    <div className="scroll"><table className="leaderboard">
-      <thead><tr><th className="n">#</th><th>Team</th>{PARTS.map(([k, l, m]) => <th key={k} className="n">{l} <small>/{m}</small></th>)}<th className="n">Total</th><th className="n">Points</th><th className="n">Spent</th><th className="n">Against fair</th></tr></thead>
-      <tbody>{rows.map((r, i) => {
-        const saved = r.stats.fair - r.stats.spent
+    <div className="scroll"><table className="teams">
+      <thead>
+        <tr><th rowSpan={2}>Team</th><th rowSpan={2} className="n">Money left</th><th rowSpan={2} className="n">{lot ? 'Can pay up to' : 'Spent'}</th><th rowSpan={2} className="n">Players</th><th colSpan={5} className="group">Bought, out of the minimum needed</th></tr>
+        <tr>{ROLES.map((r) => <th key={r} className="c">{ROLE_NAMES[ev.skin][r]}</th>)}</tr>
+      </thead>
+      <tbody>{ev.teams.map((t) => {
+        const s = statsOf(ev, t.id), limit = lot?.limits[t.id], out = lot?.sealed && !canOffer(ev).includes(t.id)
         return (
-          <tr key={r.team} style={tint(teamOf(ev, r.team).color)} data-lead={r.team === mine}>
-            <td className="n rank">{i + 1}</td><td><Chip ev={ev} id={r.team} name /></td>
-            {PARTS.map(([k, , m]) => <td key={k} className="n part"><span>{k === 'pitch' && !teamOf(ev, r.team).pitch ? '–' : r[k].toFixed(k === 'depth' || k === 'coverage' || k === 'purse' ? 0 : 1)}</span><i className="mini"><i style={{ width: (r[k] / m) * 100 + '%' }} /></i></td>)}
-            <td className="n total">{r.total.toFixed(1)}</td><td className="n">{r.stats.points}</td><td className="n">{cr(r.stats.spent)}</td>
-            <td className="n">{saved >= 0 ? 'Saved ' : 'Over '}{cr(Math.abs(saved), 1)}</td>
+          <tr key={t.id} style={tint(t.color)} data-lead={lead === t.id || mine === t.id}>
+            <td><Chip ev={ev} id={t.id} name /></td>
+            <td className="n big">{cr(s.purse)}</td>
+            <td className="n">{!limit ? cr(s.spent) : limit.block || out ? <span className="cannot">{limit.block ?? 'Not bidding'}</span> : <b>{cr(limit.max)}</b>}</td>
+            <td className="n"><b>{s.squad.length}</b> of {ev.rules.squad}</td>
+            {ROLES.map((r) => { const min = ev.rules.roleMin[r]; return <td key={r} className="c" data-met={s.roles[r] >= min}><b>{s.roles[r]}</b> / {min}</td> })}
           </tr>
         )
       })}</tbody>
@@ -64,20 +27,24 @@ export function Leaderboard({ ev, compact, mine }: { ev: AuctionEvent; compact?:
   )
 }
 
-export function Upcoming({ ev, count = 6, team }: { ev: AuctionEvent; count?: number; team?: string }) {
-  const stars = team ? teamOf(ev, team).shortlist : []
-  if (ev.status === 'setup') return <p className="none">{toCome(ev)} players. The order is drawn when the auction starts</p>
-  if (!ev.queue.length) return <p className="none">Nobody left in this round</p>
-  return <ol className="upcoming">{ev.queue.slice(0, count).map((id) => { const p = playerOf(ev, id); return (
-    <li key={id} data-star={stars.includes(id)}><RoleIcon role={p.role} /><span>{p.name}</span><TierMark tier={p.tier} /><b>{p.points}</b></li>
-  ) })}</ol>
+export function LeftByRole({ ev }: { ev: AuctionEvent }) {
+  const open = openPlayers(ev)
+  return <ul className="leftby" aria-label="Players still available">{ROLES.map((r) => <li key={r}><RoleIcon role={r} /><span>{ROLE_NAMES[ev.skin][r]}</span><b>{open.filter((p) => p.role === r && p.id !== ev.lot?.playerId).length}</b></li>)}</ul>
 }
-export function Bids({ ev }: { ev: AuctionEvent }) {
-  if (!ev.lot?.bids.length) return <p className="none">No bids yet</p>
-  return <ol className="bids">{[...ev.lot.bids].reverse().map((b) => <li key={b.amount}><Chip ev={ev} id={b.team} name /><b>{cr(b.amount)}</b></li>)}</ol>
-}
-export function Sales({ ev, count = 30 }: { ev: AuctionEvent; count?: number }) {
-  const sold = ev.players.filter((p) => p.soldAt).sort((a, b) => b.soldAt! - a.soldAt!).slice(0, count)
-  if (!sold.length) return <p className="none">No sales yet</p>
-  return <ol className="sales">{sold.map((p) => <li key={p.id}><Chip ev={ev} id={p.soldTo!} /><span>{p.name}</span><TierMark tier={p.tier} /><b>{cr(p.price!)}</b></li>)}</ol>
+
+const PARTS = [['strength', 'Strength', 35], ['coverage', 'Coverage', 15], ['depth', 'Depth', 5], ['value', 'Value', 15], ['purse', 'Money left', 10], ['pitch', 'Pitch', 20]] as const
+export function Leaderboard({ ev }: { ev: AuctionEvent }) {
+  const rows = scoreboard(ev)
+  return (
+    <div className="scroll"><table className="leaderboard">
+      <thead><tr><th className="n">#</th><th>Team</th>{PARTS.map(([k, l, m]) => <th key={k} className="n">{l} <small>/{m}</small></th>)}<th className="n">Total</th></tr></thead>
+      <tbody>{rows.map((r, i) => (
+        <tr key={r.team} style={tint(teamOf(ev, r.team).color)}>
+          <td className="n rank">{i + 1}</td><td><Chip ev={ev} id={r.team} name /></td>
+          {PARTS.map(([k]) => <td key={k} className="n">{k === 'pitch' && !teamOf(ev, r.team).pitch ? '–' : r[k].toFixed(k === 'value' || k === 'strength' ? 1 : 0)}</td>)}
+          <td className="n total">{r.total.toFixed(1)}</td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  )
 }

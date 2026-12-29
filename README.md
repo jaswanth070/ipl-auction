@@ -1,6 +1,6 @@
 # Bid & Build
 
-Live auction for eight teams. Needs Node 24 or later.
+Live player auction. The auctioneer calls the bids, a console operator enters them, and every screen follows. Needs Node 24 or later.
 
 ## Run an event
 
@@ -10,11 +10,21 @@ npm run build
 npm start
 ```
 
-The server prints its address for other devices and, on the first run, a setup code. Open the site from the printed network address, create the admin account with the code, then add people under **Users** and send each their link.
+The server prints its address for other devices and, on the first run, a setup code. Open the site from the printed network address, create the admin account with the code, then add people under **People** and send each their link: one or two console operators, the auctioneer, and at least one person for each team.
 
 The **Guide** button in the header walks each role through its screen.
 
-`/live` is the public screen and needs no sign-in.
+| Screen | For |
+|---|---|
+| `/admin` | Admin: settings for each event, players, teams, people, results |
+| `/console` | Console operator: calls up players by number, enters bids, reveals sealed bids |
+| `/auctioneer` | Auctioneer: everything at a glance, nothing to press |
+| `/team/<code>` | Team: its players and money, and its sealed bids |
+| `/live` | Public screen, no sign-in. The operator switches it between the auction and the leaderboard |
+| `/leaderboard` | Public leaderboard that never switches, for a second screen |
+| `/practice` | Admin: try everything on a copy of the event |
+
+In a sealed bid the server keeps the amounts to itself until the operator reveals them. No browser receives another team's amount before that.
 
 ## Develop
 
@@ -56,3 +66,9 @@ Changes to `setup.sh`, `deploy.sh`, the service files or the Caddyfile need `set
 - `src/engine` rules, scoring and the auction state machine, shared by server and browser
 - `server` accounts, permissions, live sync and the safe-purse solver
 - `src/views`, `src/ui` screens
+
+## Player photos
+
+A player's photo is found by their name: `Virat Kohli` uses `public/players/virat-kohli.webp`, with a small version in `public/players/face`. Someone without a photo gets a plain outline.
+
+To add or change photos, put square transparent PNGs in `public/player-images`, named like `Virat_Kohli.png`, and run `python scripts/photos.py` (needs Pillow). The originals stay on your computer; only the small versions are published.

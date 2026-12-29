@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, CircleSlash2, LogOut, OctagonAlert, TriangleAlert, Info, WifiLow } from 'lucide-react'
-import { ROLES, type AuctionEvent, type Player, type Role } from '../engine/types.ts'
-import { ROLE_SHORT, cr, teamOf, type Alert, type TeamStats } from '../engine/rules.ts'
+import { LogOut, TriangleAlert, WifiLow } from 'lucide-react'
+import type { AuctionEvent, Player, Role } from '../engine/types.ts'
+import { photoName, teamOf, type Alert } from '../engine/rules.ts'
 import { Guide } from './Guide.tsx'
 import type { GuideRole } from './guides.ts'
-import { signOut, useNow, useSession, useSlow } from '../live.ts'
+import { signOut, useSession, useSlow } from '../live.ts'
 
 /** Actions that cannot be taken back need a second press. A double-click does not count as one. */
 export function useConfirm() {
@@ -65,50 +65,31 @@ export const RoleIcon = ({ role, size = 18 }: { role: Role; size?: number }) => 
 )
 export const TierMark = ({ tier }: { tier: Player['tier'] }) => <b className="tier" data-tier={tier}>{tier}</b>
 
-/** Solid: bought. Outlined: still required. Dot: optional. */
-export function Pips({ ev, s, role }: { ev: AuctionEvent; s: TeamStats; role: Role }) {
-  const n = s.roles[role], min = ev.rules.roleMin[role], max = ev.rules.roleMax[role]
-  return (
-    <span className="pips" role="img" aria-label={`${n} of ${max}, minimum ${min}`} title={`${ROLE_SHORT[ev.skin][role]} ${n} / min ${min} / max ${max}`}>
-      {Array.from({ length: max }, (_, i) => <i key={i} className={i < n ? 'on' : i < min ? 'need' : 'opt'} />)}
-    </span>
-  )
+const missing = new Set<string>()
+/** A photo found by the player's name, so nothing about it has to be stored. Someone without one gets a plain outline. */
+function Picture({ name, dir, className }: { name: string; dir: string; className: string }) {
+  const [, redraw] = useState(0), src = `${dir}/${photoName(name)}.webp`
+  return <span className={className} aria-hidden>{missing.has(src)
+    ? <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMin meet"><path fill="currentColor" d="M50 12c13 0 20 10 20 23S61 60 50 60 30 48 30 35s7-23 20-23zM6 100c2-24 16-32 32-35 6 5 18 5 24 0 16 3 30 11 32 35z" /></svg>
+    : <img key={src} src={src} alt="" draggable={false} onError={() => { missing.add(src); redraw((n) => n + 1) }} />}</span>
 }
-export const RoleHeads = ({ ev }: { ev: AuctionEvent }) => <>{ROLES.map((r) => <th key={r}>{ROLE_SHORT[ev.skin][r]}</th>)}</>
-
-/** Spent, held back to finish the squad, and free to bid. */
-export function PurseBar({ ev, s, held, showKey }: { ev: AuctionEvent; s: TeamStats; held: number; showKey?: boolean }) {
-  const total = ev.rules.purse, h = Math.min(held, s.purse), free = s.purse - h
-  return (
-    <div className="pursebar">
-      <div className="track" role="img" aria-label={`Spent ${s.spent} Cr, held ${h} Cr, free ${free} Cr`}>
-        {s.spent > 0 && <i className="spent" style={{ flexGrow: s.spent }} title={`Spent ${cr(s.spent)} Cr`} />}
-        {h > 0 && <i className="held" style={{ flexGrow: h }} title={`Held ${cr(h)} Cr`} />}
-        {free > 0 && <i className="free" style={{ flexGrow: free }} title={`Free ${cr(free)} Cr`} />}
-      </div>
-      {showKey && <div className="key"><span className="spent">Spent <b>{cr(s.spent)}</b></span><span className="held">Held for squad <b>{cr(h)}</b></span><span className="free">Free <b>{cr(free)}</b></span><span className="of">of {cr(total)} Cr</span></div>}
-    </div>
-  )
+/** The full cut-out, for the player on sale. */
+export const Cutout = ({ p }: { p: Player }) => <Picture key={p.id} name={p.name} dir="/players" className="cutout" />
+/** Head and shoulders, for lists. */
+export const Face = ({ p }: { p: Player }) => <Picture name={p.name} dir="/players/face" className="face" />
+/** First name small, the rest large. `--n` is the length of the longest part, which sets the size so any name fits. */
+export function BigName({ name }: { name: string }) {
+  const [first, ...rest] = name.split(' '), last = rest.join(' ')
+  return <h1 className="bigname" style={{ '--n': Math.max((last || first).length, 7) } as CSSProperties}>{last && <small>{first} </small>}{last || first}</h1>
 }
 
-export function Alerts({ ev, items, empty = 'All clear' }: { ev: AuctionEvent; items: Alert[]; empty?: string }) {
-  if (!items.length) return <p className="clear"><Check size={16} />{empty}</p>
-  return (
-    <ul className="alerts" aria-live="polite">
-      {items.map((a, i) => (
-        <li key={i} data-level={a.level}>
-          {a.level === 'stop' ? <OctagonAlert size={16} /> : a.level === 'warn' ? <TriangleAlert size={16} /> : <Info size={16} />}
-          {a.team && <Chip ev={ev} id={a.team} />}<span>{a.text}</span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-export const Blocked = ({ why }: { why: string }) => <span className="blocked"><CircleSlash2 size={14} />{why}</span>
+export const Alerts = ({ ev, items }: { ev: AuctionEvent; items: Alert[] }) => (
+  <ul className="alerts" aria-live="polite">{items.map((a, i) => <li key={i}><TriangleAlert size={16} />{a.team && <Chip ev={ev} id={a.team} />}<span>{a.text}</span></li>)}</ul>
+)
 
-const STATUS = { setup: 'Not started', live: 'Live', paused: 'Paused', timeout: 'Time-out', nominating: 'Nominations', complete: 'Complete' } as const
+const STATUS = { setup: 'Not started', live: 'Live', paused: 'Paused', break: 'Time break', complete: 'Finished' } as const
 export function TopBar({ ev, role, guide }: { ev: AuctionEvent; role: ReactNode; guide: GuideRole }) {
-  const now = useNow(1000), { user } = useSession(), slow = useSlow()
+  const { user } = useSession(), slow = useSlow()
   return (
     <header className="topbar">
       <Link to="/" className="mark">Bid<i>&amp;</i>Build</Link>
@@ -118,7 +99,6 @@ export function TopBar({ ev, role, guide }: { ev: AuctionEvent; role: ReactNode;
       {slow && <span className="slow" role="status"><WifiLow size={16} />Slow connection</span>}
       <Guide ev={ev} role={guide} />
       <span className="role">{role}</span>
-      <time>{new Date(now).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}</time>
       <button className="out" title={`Sign out ${user?.name ?? ''}`} aria-label="Sign out" onClick={() => void signOut()}><LogOut size={16} /></button>
     </header>
   )
