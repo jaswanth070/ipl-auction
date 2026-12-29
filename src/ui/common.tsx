@@ -71,7 +71,7 @@ function Picture({ name, dir, className }: { name: string; dir: string; classNam
   const [, redraw] = useState(0), src = `${dir}/${photoName(name)}.webp`
   return <span className={className} aria-hidden>{missing.has(src)
     ? <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMin meet"><path fill="currentColor" d="M50 12c13 0 20 10 20 23S61 60 50 60 30 48 30 35s7-23 20-23zM6 100c2-24 16-32 32-35 6 5 18 5 24 0 16 3 30 11 32 35z" /></svg>
-    : <img key={src} src={src} alt="" draggable={false} onError={() => { missing.add(src); redraw((n) => n + 1) }} />}</span>
+    : <img key={src} src={src} alt="" draggable={false} onLoad={(e) => { e.currentTarget.dataset.ready = 'true' }} onError={() => { missing.add(src); redraw((n) => n + 1) }} />}</span>
 }
 /** The full cut-out, for the player on sale. */
 export const Cutout = ({ p }: { p: Player }) => <Picture key={p.id} name={p.name} dir="/players" className="cutout" />
